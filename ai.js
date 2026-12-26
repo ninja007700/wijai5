@@ -1,5 +1,6 @@
 // ===== ผู้ช่วย AI =====
-// ระบบแต่งคำสั่งจากข้อมูลของกลุ่มให้ นักเรียนนำไปถาม AI ของตัวเอง แล้ววางคำตอบกลับมาคัดกรองก่อนใส่ในเล่ม
+// กดปุ่มแล้ว AI ของครูเขียนร่างลงในหน้าต่างแชทให้เลย ช่องละไม่เกิน 3 ครั้งต่อวัน นักเรียนอ่านคัดกรองแล้วกดใส่ในช่อง
+// ถ้าครูยังไม่เปิด AI หรือใช้ครบแล้ว ใช้วิธีคัดลอกคำสั่งไปถาม AI ของตัวเองแทน (aiManual)
 // k: text = ย่อหน้า, list = 1 บรรทัดต่อ 1 ข้อ, rows = แยกเป็นแถวในตาราง, read = อ่านอย่างเดียว ไม่ใส่ในเล่ม
 const AI_BLANK = /\[\s*เติม[^\]]*\]/g;
 const AI_SPECS = [
@@ -46,8 +47,15 @@ const AI_SPECS = [
 ];
 const aiSpec = (p) => { const m = AI_SPECS.find(x => x[0].test(p)); return m && m[1]; };
 const AI_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 3l1.900 5.600L18.500 10.500l-5.600 1.900L11 18l-1.900-5.600L3.500 10.500l5.600-1.900zM18.500 15l.9 2.600 2.600.9-2.600.9-.9 2.600-.9-2.600-2.600-.9 2.600-.9z" fill="currentColor"/></svg>';
+/** ครูเปิด AI ในระบบแล้ว */
+const aiOn = () => !!(G && G.ai && G.ai.on);
+/** ชื่อหัวข้อที่ใช้นับครั้ง ; '?' = ถามวิธีทำของขั้นที่เปิดอยู่ */
+const aiField = (p) => p === '?' ? `?${LEVELS[view.lv].id}.${view.card}` : p;
+const aiLeft = (p) => Math.max(0, G.ai.max - (G.ai.used[aiField(p)] || 0));
 /** ปุ่มข้างชื่อช่อง ช่องที่เป็นข้อเท็จจริงส่วนตัว เช่น ชื่อ วันที่ จำนวนคน จะไม่มีปุ่ม */
-const aiBtn = (p) => { const s = aiSpec(p); return s ? `<button type="button" class="aib" data-ai="${esc(p)}">${AI_ICON}${s.label || 'AI ช่วยคิด'}</button>` : ''; };
+const aiBtn = (p) => { const s = aiSpec(p); if (!s) return ''; const v = get(p); return `<button type="button" class="aib ${typeof v === 'string' && !has(v) ? 'hot' : ''}" data-ai="${esc(p)}">${AI_ICON}${s.label || 'AI ช่วยคิด'}${aiCountTag(p)}</button>`; };
+const aiCountTag = (p) => aiOn() ? `<em>${aiLeft(p) ? 'เหลือ ' + aiLeft(p) : 'ครบแล้ววันนี้'}</em>` : '';
+const aiMark = () => $$('[data-ai]').forEach(b => { const e = $('em', b); if (e) e.outerHTML = aiCountTag(b.dataset.ai); });
 
 // ---------- คำสั่งที่ส่งให้ AI ----------
 /** ตัดชื่อสมาชิกและที่ปรึกษาออกก่อนส่งออกนอกระบบ */
@@ -57,9 +65,10 @@ function aiHide(t) {
   return t.replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, '[อีเมล]').replace(/\b0\d[\d-]{7,10}\b/g, '[เบอร์โทร]');
 }
 const aiCut = (t, n) => { t = String(t || '').trim(); return t.length > n ? t.slice(0, n) + '…' : t; };
-function aiContext(p, s) {
+function aiContext(p, s, skipNow) {
   const S = state, own = (k) => { const v = get(k); return has(v) && !same(v, get(k, SAMPLE)) ? v : ''; }, out = [];
   const add = (l, v, n = 500) => { if (has(v)) out.push(`${l}: ${aiCut(v, n)}`); };
+  const B = S.brief || {}; add('งานที่ทำตอนฝึกงาน', B.job); add('ปัญหาที่เจอ', B.prob); add('สิ่งที่จะทำ', B.fix);
   add('ชื่อโครงการ', lines(own('cover.titleTh')).join('')); add('สาขาวิชา', S.cover.major); add('ระดับ', S.cover.level);
   if (p !== 'ch1.bg') add('ที่มาและปัญหา', own('ch1.bg'), 900);
   if (p !== 'ch1.obj') add('วัตถุประสงค์', own('ch1.obj'));
@@ -67,11 +76,11 @@ function aiContext(p, s) {
   if (s.res) { let r = ''; try { r = autoAbstract(S); } catch { /* ยังไม่มีผลบทที่ 4 */ } if (cardDone(LEVELS[LV('ch4')], 4) || cardDone(LEVELS[LV('ch4')], 2)) add('ผลที่ระบบคำนวณจากข้อมูลจริง', r, 2000); else out.push('ผลของโครงการ: ยังไม่มีข้อมูล ห้ามสมมติผล'); }
   if (s.of) { const v = s.of === '../name' ? get(p.replace(/\.items$/, '.name')) : get(p.replace(/\.\w+$/, '.' + s.of)); add('หัวข้อของช่องนี้', v); }
   if (s.ctx) add('ข้อมูลประกอบ', s.ctx(), 2500);
-  const now = get(p); if (typeof now === 'string') add('ข้อความเดิมในช่องนี้ (ปรับปรุงจากนี้ได้)', own(p), 1500);
+  const now = p === '?' || skipNow ? null : get(p); if (typeof now === 'string') add('ข้อความเดิมในช่องนี้ (ปรับปรุงจากนี้ได้)', own(p), 1500);
   return out.join('\n');
 }
+const aiFmt = (s) => ({ text: 'เขียนเป็นย่อหน้า ขึ้นบรรทัดใหม่เมื่อขึ้นย่อหน้าใหม่ ไม่ต้องมีหัวข้อ', list: '1 บรรทัดต่อ 1 ข้อ ไม่ต้องใส่เลขข้อหรือขีดนำหน้า', line: 'เขียนบรรทัดเดียว', read: 'เขียนเป็นข้อสั้น ๆ อ่านง่าย', rows: `1 บรรทัดต่อ 1 รายการ ตามรูปแบบนี้: ${s.fmt}` })[s.k];
 function aiPrompt(p, s, note) {
-  const fmt = { text: 'เขียนเป็นย่อหน้า ขึ้นบรรทัดใหม่เมื่อขึ้นย่อหน้าใหม่ ไม่ต้องมีหัวข้อ', list: '1 บรรทัดต่อ 1 ข้อ ไม่ต้องใส่เลขข้อหรือขีดนำหน้า', line: 'เขียนบรรทัดเดียว', read: 'เขียนเป็นข้อสั้น ๆ อ่านง่าย', rows: `1 บรรทัดต่อ 1 รายการ ตามรูปแบบนี้: ${s.fmt}` }[s.k];
   return aiHide(`ช่วยเป็นพี่เลี้ยงให้นักเรียนอาชีวศึกษาที่กำลังทำโครงการวิจัย 5 บทจากการฝึกงาน
 
 สิ่งที่ให้ช่วย: ${s.ask}
@@ -83,7 +92,7 @@ ${aiContext(p, s) || '(ยังไม่มีข้อมูล)'}${has(note) 
 - ใช้ภาษาไทยสุภาพ อ่านง่าย เหมาะกับรายงานระดับอาชีวศึกษา
 - ใช้เฉพาะข้อมูลที่ให้มา ห้ามแต่งตัวเลข ชื่อคน ชื่อบริษัท งานวิจัย หรือแหล่งอ้างอิงขึ้นเอง
 - ตรงไหนขาดข้อมูล ให้เขียนว่า [เติม: สิ่งที่ต้องหา]
-- ${fmt}
+- ${aiFmt(s)}
 - ตอบเฉพาะเนื้อหาที่นำไปใช้ได้ ไม่ต้องมีคำเกริ่น คำลงท้าย หรือเครื่องหมาย Markdown`);
 }
 /** ถามวิธีทำของขั้นที่เปิดอยู่ ใช้ได้ทุกขั้น */
@@ -102,17 +111,17 @@ function aiClean(t, s) {
   return a.join(s.k === 'line' ? ', ' : '\n');
 }
 /** จุดที่ต้องตรวจเอง: ช่องว่าง อ้างอิง และตัวเลขที่ไม่มีในข้อมูลของกลุ่ม */
-function aiFlags(t, note) {
-  const th = (x) => x.replace(/[๐-๙]/g, d => '๐๑๒๓๔๕๖๗๘๙'.indexOf(d)), src = th(JSON.stringify(state) + ' ' + (note || '')).replace(/,(?=\d{3})/g, ''), uniq = (a) => [...new Set(a)];
+function aiFlags(t, note, p, s) {
+  const th = (x) => x.replace(/[๐-๙]/g, d => '๐๑๒๓๔๕๖๗๘๙'.indexOf(d)), src = th(aiContext(p, s, true) + ' ' + (note || '')).replace(/,(?=\d{3})/g, ''), uniq = (a) => [...new Set(a)];
   const blank = uniq(t.match(AI_BLANK) || []), body = th(t.replace(AI_BLANK, ' '));
   const known = new Set(src.match(/\d+(?:\.\d+)?/g) || []);
   const cite = uniq((body.match(/[^\s()]+\s?\([^()]*(?:19|20|24|25)\d\d[^()]*\)|\([^()]*(?:19|20|24|25)\d\d[^()]*\)/g) || [])).filter(c => !src.includes(c));
   const rest = cite.reduce((a, c) => a.split(c).join(' '), body);
   return { blank, cite, num: uniq((rest.replace(/,(?=\d{3})/g, '').match(/\d+(?:\.\d+)?/g) || []).filter(n => !known.has(n))) };
 }
-function aiFlagHtml(t, note) {
+function aiFlagHtml(t, note, p, s) {
   if (!has(t)) return '';
-  const f = aiFlags(t, note), li = (l, a) => a.length ? `<li><b>${l}</b> ${a.slice(0, 8).map(x => `<mark>${esc(x)}</mark>`).join(' ')}${a.length > 8 ? ` และอีก ${a.length - 8} จุด` : ''}</li>` : '';
+  const f = aiFlags(t, note, p, s), li = (l, a) => a.length ? `<li><b>${l}</b> ${a.slice(0, 8).map(x => `<mark>${esc(x)}</mark>`).join(' ')}${a.length > 8 ? ` และอีก ${a.length - 8} จุด` : ''}</li>` : '';
   const x = li('ช่องที่ต้องเติมเอง', f.blank) + li('ตัวเลขที่ไม่มีในข้อมูลของกลุ่ม', f.num) + li('อ้างอิงที่ต้องค้นว่ามีจริง', f.cite);
   return x ? `<div class="aiflag"><b>จุดที่ต้องตรวจ</b><ul>${x}</ul></div>` : '<p class="mut">ไม่พบตัวเลขหรืออ้างอิงแปลกปลอม แต่ยังต้องอ่านเองทุกบรรทัด</p>';
 }
@@ -124,11 +133,99 @@ function aiCopy(t) {
 }
 
 // ---------- หน้าต่างผู้ช่วย ----------
-const AID = {}; // ข้อความที่พิมพ์ค้างไว้ของแต่ละช่อง
+const AID = {}; // ข้อความที่พิมพ์ค้างไว้ของแต่ละช่อง (วิธีคัดลอกเอง)
+const AIBUSY = {}; // ช่องที่ AI กำลังเขียน
+const aiKey = (p) => `r5-ai-${G.id}|${aiField(p)}`;
+/** คำตอบเดิมเก็บในเครื่อง เปิดดูซ้ำได้โดยไม่เสียครั้ง */
+const aiMem = (k) => { try { const d = JSON.parse(lsGet(k)); if (d && Array.isArray(d.log)) return d; } catch { /* ข้อมูลเดิมเสีย เริ่มใหม่ */ } return { log: [] }; };
+const aiKeep = (k, d) => lsSet(k, JSON.stringify({ log: d.log.filter(m => !m.err).slice(-8), old: d.old }));
+const briefOk = () => { const b = (state && state.brief) || {}; return has(b.job) && has(b.prob); };
+/** มีข้อมูลพอให้ AI เขียนโดยไม่ต้องถามก่อน */
+const aiKnows = () => briefOk() || lines(state.ch1.bg).length > 1 && !same(state.ch1.bg, SAMPLE.ch1.bg);
+const BRIEF = [['job', 'ฝึกงานที่ไหน ทำหน้าที่อะไร', 'เช่น ร้านป้ายโฆษณา ทำหน้าที่ออกแบบป้ายไวนิล'], ['prob', 'เจอปัญหาอะไร', 'เช่น ลูกค้าแก้แบบหลายรอบ งานเสร็จช้า'], ['fix', 'จะทำอะไรเพื่อแก้', 'เช่น ทำแบบฟอร์มรับงานและคลังตัวอย่าง (ไม่แน่ใจ เว้นไว้ได้)']];
+const briefForm = (b) => `<form id="brF"><b>เล่าสั้น ๆ ครั้งเดียว ใช้ได้ทุกช่อง</b>${BRIEF.map(([k, l, ph]) => `<label class="f"><span>${l}</span><textarea rows="2" maxlength="500" data-br="${k}" placeholder="${ph}">${esc(((state.brief || {})[k]) || '')}</textarea></label>`).join('')}<small>ห้ามใส่ชื่อคน เบอร์โทร หรือความลับของบริษัท</small><p id="brM" role="alert"></p><button class="btn gold">${b}</button></form>`;
+function briefBind(next) {
+  $('#brF').oninput = (e) => { const k = e.target.dataset.br; if (!k) return; state.brief = { job: '', prob: '', fix: '', ...state.brief, [k]: e.target.value }; queueSave(); };
+  $('#brF').onsubmit = (e) => { e.preventDefault(); if (!briefOk()) { $('#brM').innerHTML = '<span class="warn" style="display:block">ตอบ 2 ข้อแรกก่อน พิมพ์สั้น ๆ ก็ได้</span>'; return $(`[data-br="${has((state.brief || {}).job) ? 'prob' : 'job'}"]`).focus(); } next(); };
+}
+/** เล่างานของกลุ่ม จากหน้าแผนที่ */
+function briefOpen() {
+  openDlg(`<h2>เล่างานของกลุ่มให้ AI ฟัง</h2>${briefForm('บันทึก แล้วเริ่มตั้งชื่อโครงการ')}<div class="dact"><button type="button" class="btn ghost" data-close>ไว้ก่อน</button></div>`);
+  briefBind(() => { dlg.close(); go({ name: 'level', lv: 0, card: 0 }); aiOpen('cover.titleTh'); });
+}
+function aiTitle(p, s) { const from = $(`[data-ai="${CSS.escape(p)}"]`), box = from && from.closest('.f,.rep'); return s.title || (box && $('span,b', box) ? $('span,b', box).firstChild.textContent.trim() : 'ช่องนี้'); }
+/** ใส่คำตอบลงในช่อง ; join = ต่อท้ายข้อความเดิม */
+function aiPut(p, s, t, join) {
+  if (s.k === 'rows') { const a = get(p), add = lines(t).map(l => s.row(l.split('|').map(x => x.trim()))); set(p, [...a.filter(x => !s.empty(x)), ...add]); }
+  else set(p, join ? [get(p).trim(), t].join('\n') : t);
+  dlg.close(); queueSave(); render();
+  const n = (t.match(AI_BLANK) || []).length; toast(n ? `ใส่ให้แล้ว เหลือเติมเอง ${n} จุดที่เขียนว่า [เติม: …]` : 'ใส่ให้แล้ว อ่านทวนในช่องอีกครั้ง', 5000);
+  const el = document.getElementById(idOf(p)); if (el) el.scrollIntoView({ block: 'center' });
+}
 function aiOpen(p) {
   const s = p === '?' ? aiCardSpec() : aiSpec(p); if (!s) return;
+  if (!aiOn()) return aiManual(p);
+  const g = G, k = aiKey(p), field = aiField(p), d = aiMem(k), read = s.k === 'read', name = aiTitle(p, s);
+  openDlg(`<div class="aih"><h2>${read ? 'ถาม AI' : 'AI ช่วยคิด'}: ${esc(name)}</h2><button type="button" class="ic" data-close aria-label="ปิด">✕</button></div>
+  <p class="aiwarn"><b>อ่านและคัดกรองก่อนนำไปใช้จริง</b> ผู้ตอบคือ AI ไม่ใช่คน อาจแต่งตัวเลข ชื่อ หรืองานวิจัยขึ้นเอง</p>
+  <div class="cmsgs aichat" role="log" aria-live="polite" tabindex="0"></div>
+  <form class="cform" id="aiForm"><div class="csend"><textarea id="aiN" rows="2" maxlength="1500" aria-label="บอก AI" placeholder="${s.must ? esc(s.note) : 'อยากให้ปรับอะไร พิมพ์บอกได้'}"></textarea><button class="btn">ส่ง</button></div>
+  <div class="aifoot"><span id="aiLeft"></span><button type="button" class="lnk" id="aiMan">ใช้ AI ของตัวเอง</button>${d.old !== undefined ? '<button type="button" class="lnk" id="aiUndo">คืนข้อความเดิม</button>' : ''}</div></form>`);
+  dlg.scrollTop = 0; dlg.dataset.ai = k;
+  const M = $('.aichat', dlg), N = $('#aiN'), B = $('#aiForm .btn'), here = () => dlg.open && dlg.dataset.ai === k && M.isConnected;
+  const cur = () => { const v = read ? '' : get(p); return typeof v === 'string' && has(v); };
+  const quick = s.pick ? ['ขอชื่อแบบอื่น'] : s.must ? [] : s.k === 'text' ? ['สั้นลง', 'ละเอียดขึ้น', 'เขียนใหม่อีกแบบ'] : read ? [] : ['สั้นลง', 'ขอแบบอื่น'];
+  const acts = (m, i) => s.pick ? '' : read ? '' : `<div class="dact"><button type="button" class="btn ${i ? 'ghost sm' : 'gold'}" data-use="${m.i}">${s.k === 'rows' ? 'อ่านแล้ว เพิ่มลงรายการ' : cur() ? 'อ่านแล้ว แทนข้อความเดิม' : 'อ่านแล้ว ใส่ในช่อง'}</button>${!i && cur() && s.k !== 'line' ? `<button type="button" class="btn ghost" data-use="${m.i}" data-join="1">ต่อท้าย</button>` : ''}</div>`;
+  const last = () => d.log.filter(m => !m.me && !m.err).at(-1);
+  function draw(ask) {
+    if (!here()) return;
+    const L = last(), left = aiLeft(p), busy = AIBUSY[k];
+    M.innerHTML = d.log.map((m, i) => { m.i = i; if (m.me) return `<div class="msg me"><p>${esc(m.text)}</p></div>`; if (m.err) return `<div class="msg"><p class="warn">${esc(m.text)}</p></div>`;
+      const old = m !== L, body = s.pick ? `<div class="aipick">${lines(m.text).map(t => `<button type="button" data-pick="${esc(t)}">${esc(t)}</button>`).join('')}</div>` : `<p>${esc(m.text)}</p>`;
+      return `<div class="msg ai"><small><b>AI</b>${s.pick ? ' แตะชื่อที่ชอบ ใส่ให้เลย' : ''}</small>${body}${m.cut ? '<p class="mut">ข้อความยาวเกิน ท้ายอาจไม่จบประโยค</p>' : ''}${old || read || s.pick ? '' : aiFlagHtml(m.text, d.log.filter(x => x.me).map(x => x.text).join(' '), p, s)}${acts(m, old ? 1 : 0)}</div>`; }).join('')
+      + (busy ? '<div class="msg ai"><small><b>AI</b></small><p class="aidots">กำลังเขียนให้ <i></i><i></i><i></i></p></div>' : ask ? `<div class="msg ai wide"><small><b>AI</b></small>${ask}</div>` : L && left && quick.length ? `<div class="aiq">${quick.map(q => `<button type="button" class="aib" data-q="${q}">${q}</button>`).join('')}</div>` : '');
+    $('#aiLeft').textContent = left ? `หัวข้อนี้เหลือ ${left}/${G.ai.max} ครั้งวันนี้` : `ใช้ครบ ${G.ai.max} ครั้งแล้ว พรุ่งนี้ใช้ได้ใหม่`;
+    N.disabled = B.disabled = !!busy || !left || !!ask;
+    const lastMsg = M.lastElementChild; if (lastMsg) M.scrollTop = Math.max(0, (busy ? M.scrollHeight : (L && !ask ? $$('.msg.ai', M).at(-1) : lastMsg).offsetTop - M.offsetTop - 8));
+  }
+  async function send(note) {
+    if (AIBUSY[k] || G !== g) return;
+    if (!aiLeft(p)) return draw();
+    const L = last(), prev = note && L ? L.text : '', data = p === '?' && !note ? '' : aiHide(aiContext(p, s, !!prev));
+    d.log = d.log.filter(m => !m.err); if (note) d.log.push({ me: 1, text: note });
+    AIBUSY[k] = 1; draw();
+    try {
+      const r = await run('aiAsk', g.id, g.key, field, { ask: s.ask, data, note: aiHide(note), prev, k: s.k, fmt: aiFmt(s) });
+      d.log.push({ text: aiClean(r.text, s) || r.text, cut: r.cut }); if (G === g) G.ai = r.ai; aiKeep(k, d); N.value = '';
+      if (G === g) aiMark(); delete AIBUSY[k];
+      if (here()) draw(); else if (G === g) toast('AI เขียนเสร็จแล้ว กดปุ่ม AI ของช่องเดิมเพื่ออ่าน', 5000);
+    } catch (e) {
+      delete AIBUSY[k]; if (note) { d.log.pop(); N.value = note; }
+      const t = errText(e); if (/ครบ/.test(t) && G === g) syncNow();
+      d.log.push({ err: 1, text: t }); if (here()) draw(); if (G === g) pinChanged(e);
+    }
+  }
+  M.onclick = (e) => {
+    const t = e.target.closest('button'); if (!t) return;
+    if (t.dataset.q) return send(t.dataset.q);
+    if (t.dataset.pick === undefined && t.dataset.use === undefined) return;
+    if (s.k !== 'rows') { d.old = get(p); aiKeep(k, d); }
+    if (t.dataset.pick !== undefined) aiPut(p, s, t.dataset.pick); else aiPut(p, s, d.log[+t.dataset.use].text, !!t.dataset.join);
+  };
+  $('#aiForm').onsubmit = (e) => { e.preventDefault(); const t = N.value.trim(); if (t) send(t); };
+  N.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer:fine)').matches && !s.must) { e.preventDefault(); $('#aiForm').requestSubmit(); } };
+  $('#aiMan').onclick = () => aiManual(p);
+  if ($('#aiUndo')) $('#aiUndo').onclick = () => { set(p, d.old); d.old = undefined; aiKeep(k, d); dlg.close(); queueSave(); render(); toast('คืนข้อความเดิมให้แล้ว'); };
+  if (AIBUSY[k] || last() || !aiLeft(p)) return draw();
+  if (s.must) { draw(`<p>${esc(s.note)} ในช่องด้านล่าง แล้วกดส่ง AI จะเรียบเรียงให้</p>`); N.disabled = B.disabled = false; return N.focus(); }
+  if (!aiKnows() && p !== '?') { draw(briefForm('ให้ AI เขียนเลย')); return briefBind(() => send('')); }
+  send('');
+}
+/** วิธีสำรอง: คัดลอกคำสั่งไปถาม AI ของตัวเอง แล้ววางคำตอบกลับมา */
+function aiManual(p) {
+  const s = p === '?' ? aiCardSpec() : aiSpec(p); if (!s) return; delete dlg.dataset.ai;
   const key = G.id + (p === '?' ? `?${view.lv}.${view.card}` : p), d = AID[key] = AID[key] || { note: '', ans: '' }, read = s.k === 'read', cur = p === '?' || read ? '' : get(p), old = typeof cur === 'string' ? has(cur) : false;
-  const from = document.activeElement, box = from && from.closest('.f,.rep'), name = s.title || (box && $('span,b', box) ? $('span,b', box).firstChild.textContent.trim() : 'ช่องนี้');
+  const name = aiTitle(p, s);
   openDlg(`<h2>${read ? 'ถาม AI' : 'AI ช่วยคิด'}: ${esc(name)}</h2>
   <p class="aiwarn"><b>อ่านและคัดกรองก่อนนำไปใช้จริง</b> AI อาจแต่งตัวเลข ชื่อคน หรืองานวิจัยขึ้นมาเอง ต้องตรวจกับงานจริงของกลุ่ม แล้วแก้เป็นภาษาของตัวเอง</p>
   <div class="aistep"><b>1. บอกข้อมูลจริงของกลุ่ม</b><label class="f"><span class="vh">ข้อมูลเพิ่ม</span><textarea id="aiN" rows="3" placeholder="${esc(s.note)}">${esc(d.note)}</textarea></label><small>${s.must ? 'ช่องนี้ต้องใส่ข้อมูลจริงก่อน ' : 'ไม่บังคับ แต่ยิ่งบอกละเอียด คำตอบยิ่งตรง '}ห้ามใส่ชื่อคน เบอร์โทร หรือความลับของบริษัท</small></div>
@@ -145,14 +242,12 @@ function aiOpen(p) {
   show(); N.oninput = () => { d.note = N.value; show(); if (A) flag(); };
   $$('[data-aigo]', dlg).forEach(a => { a.onclick = copy; }); $('#aiC').onclick = copy;
   if (!A) return;
-  const K = $('#aiK'), U = $('#aiU'), J = $('#aiJ'), flag = () => { $('#aiF').innerHTML = aiFlagHtml(aiClean(A.value, s), N.value); }, lock = () => { U.disabled = !(K.checked && has(A.value)); if (J) J.disabled = U.disabled; };
+  const K = $('#aiK'), U = $('#aiU'), J = $('#aiJ'), flag = () => { $('#aiF').innerHTML = aiFlagHtml(aiClean(A.value, s), N.value, p, s); }, lock = () => { U.disabled = !(K.checked && has(A.value)); if (J) J.disabled = U.disabled; };
   A.oninput = () => { d.ans = A.value; K.checked = false; flag(); lock(); }; K.onchange = lock; flag();
   const use = (join) => {
     const t = aiClean(A.value, s); if (!has(t)) return;
     if (s.pick && lines(t).length > 2) { $('#aiM').innerHTML = '<span class="warn">เลือกมาชื่อเดียวก่อน ลบชื่ออื่นออก</span>'; return A.focus(); }
-    if (s.k === 'rows') { const a = get(p), add = lines(t).map(l => s.row(l.split('|').map(x => x.trim()))); set(p, [...a.filter(x => !s.empty(x)), ...add]); }
-    else set(p, join ? [get(p).trim(), t].join('\n') : t);
-    delete AID[key]; dlg.close(); queueSave(); render(); toast('ใส่ให้แล้ว อ่านทวนในช่องอีกครั้ง และเติมส่วนที่ยังว่าง', 5000);
+    delete AID[key]; aiPut(p, s, t, join);
   };
   U.onclick = () => use(false); if (J) J.onclick = () => use(true);
 }

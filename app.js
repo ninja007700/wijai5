@@ -31,7 +31,7 @@ function render() {
   const v = $('#view');
   v.innerHTML = { map: mapView, level: levelView, hub: hubView, boss: bossView, final: finalView }[view.name]();
   if (G.admin) v.insertAdjacentHTML('afterbegin', `<p class="adminbar"><b>โหมดแอดมิน</b> กำลังแก้ข้อมูลของกลุ่ม “${esc(G.name)}” ระบบบันทึกให้อัตโนมัติ</p>`);
-  calc(); hud(); lazyImages();
+  calc(); hud(); lazyImages(); document.body.dataset.v = view.name;
   if (keep) { const el = document.getElementById(keep.id); if (el) { el.focus({ preventScroll: true }); try { el.setSelectionRange(keep.s, keep.e); } catch { /* ช่องชนิดนี้ไม่มีเคอร์เซอร์ */ } } }
 }
 const dueKey = (id) => id === 'all' ? 'กำหนดส่งเล่มสมบูรณ์' : 'กำหนดส่งบทที่ ' + id.slice(2);
@@ -45,6 +45,7 @@ function dueTag(id) {
 const RV = { sent: 'รอครูตรวจ', pass: 'ครูให้ผ่าน', fix: 'ครูให้แก้ไข' };
 const rvTag = (id) => { const r = G.review[id]; return r ? `<span class="tag ${r.st}">${RV[r.st]}</span>` : ''; };
 function nextStep() {
+  if (aiOn() && !aiKnows() && !has(state.cover.titleTh)) return { t: 'เริ่มง่าย ๆ เล่างานฝึกงานสั้น ๆ', d: 'ตอบ 2–3 ข้อครั้งเดียว แล้วให้ AI ช่วยร่างได้ทุกช่อง', b: 'เริ่มเลย', a: 'data-brief' };
   for (const k of Object.keys(REVIEW)) if ((G.review[k] || {}).st === 'fix') return { t: `ครูให้แก้ไข ${STAGE_META[k].short}`, d: G.review[k].note, b: 'ดูและแก้ไข', a: k === 'all' ? 'data-final' : `data-hub="${LV(k)}"` };
   for (let i = 0; i < LEVELS.length; i++) {
     const L = LEVELS[i], s = levelScore(L);
@@ -62,11 +63,13 @@ function mapView() {
     return `<button class="lv ${dir[i]} ${i === firstOpen ? 'cur' : ''} ${pass ? 'pass' : full ? 'full' : s && s.d ? 'go' : ''} ${last ? 'end' : ''}" style="--o:${i}" ${last ? 'data-final' : `data-level="${i}"`}>
       <span class="no">${ICON[M.icon]}</span><b>${i + 1}. ${M.short}</b><span class="st">${last ? 'ตรวจทั้งเล่ม สร้างไฟล์ และส่งครู' : `${starsHtml(s.stars)} ${s.d}/${s.n} ขั้น`}</span>${rvTag(id) || dueTag(id) ? `<span class="tagrow" style="grid-column:1/3">${rvTag(id)} ${dueTag(id)}</span>` : ''}</button>`;
   };
-  const B = badges();
+  const B = badges(), pc = Math.round(LEVELS.reduce((x, L) => x + levelScore(L).d, 0) / STEPS * 100), nf = G.files.length;
   return `${has(SET['ประกาศจากครู']) ? `<p class="note"><b>ประกาศจากครู:</b> ${esc(SET['ประกาศจากครู'])}</p>` : ''}
-  <div class="next"><div><h2>${esc(n.t)}</h2><p>${esc(n.d)}</p></div><button class="btn gold big" ${n.a}>${n.b}</button></div>
+  <div class="next"><div><h2>${esc(n.t)}</h2><p>${esc(n.d)}</p><div class="pbarx" role="img" aria-label="ทำแล้ว ${pc}%"><i style="width:${pc}%"></i></div><small>ทั้งเล่มเสร็จ ${pc}%</small></div><button class="btn gold big" ${n.a}>${n.b}</button></div>
   <div class="map">${order.map(node).join('')}</div>
-  <div class="cols"><div>${filesBox()}</div><div><div class="panel"><h3>เหรียญความสำเร็จ ${B.filter(b => b[2]).length}/${B.length}</h3><div class="badges">${B.map(b => `<div class="bdg ${b[2] ? 'on' : ''}"><b>${b[0]}</b>${b[2] ? 'ได้แล้ว' : b[1]}</div>`).join('')}</div></div></div></div>`;
+  <details class="panel more"><summary>ไฟล์ของกลุ่ม ${nf ? nf + ' ไฟล์' : ''}</summary>${filesBox()}</details>
+  <details class="panel more"><summary>เหรียญความสำเร็จ ${B.filter(b => b[2]).length}/${B.length}</summary><div class="badges">${B.map(b => `<div class="bdg ${b[2] ? 'on' : ''}"><b>${b[0]}</b>${b[2] ? 'ได้แล้ว' : b[1]}</div>`).join('')}</div></details>
+  ${aiOn() && briefOk() ? '<p><button class="lnk" data-brief>แก้ข้อมูลที่เล่าให้ AI ฟัง</button></p>' : ''}`;
 }
 const isPdf = (f) => /\.pdf$/i.test(f.name);
 function fileRow(f) {
@@ -80,28 +83,41 @@ function filesBox(ch) {
 let GROUPS = [];
 const head = (t) => `<div class="lhead"><button class="btn ghost sm" data-map>‹ แผนที่</button><h2>${t}</h2></div>`;
 const dots = (L, on) => `<div class="dots">${L.cards.map((c, i) => `<button class="${i === on ? 'on' : ''} ${cardDone(L, i) ? 'ok' : ''}" data-card="${i}" title="${esc(c.t)}" aria-label="ขั้นที่ ${i + 1} ${esc(c.t)}">${i + 1}</button>`).join('')}<button class="${on < 0 ? 'on' : ''}" data-hub="${view.lv}">${REVIEW[L.id] ? 'บอสและส่งงาน' : 'สรุปด่าน'}</button></div>`;
+/** ปุ่มไปต่อ: ทำขั้นนี้เสร็จแล้วเป็นสีทอง ยังไม่เสร็จก็ข้ามได้ */
+const nextBtn = (L, i) => { const ok = cardDone(L, i), end = i === L.cards.length - 1; return `<button class="btn ${ok ? 'gold' : 'ghost'}" id="nextB" ${end ? `data-hub="${LV(L.id)}"` : `data-card="${i + 1}"`}>${ok ? (end ? 'เสร็จแล้ว ไปส่งงาน ›' : 'เสร็จแล้ว ไปต่อ ›') : 'ข้ามไปก่อน ›'}</button>`; };
 function levelView() {
   const L = LEVELS[view.lv], i = view.card, c = L.cards[i], E = exampleOf(L, i), r = G.review[L.id];
   return `${head(`ด่าน ${view.lv + 1}: ${STAGE_META[L.id].short}`)}${dots(L, i)}
   ${r && r.st === 'fix' ? `<p class="warn"><b>ครูให้แก้:</b> ${esc(r.note)}</p>` : ''}${r && r.st === 'pass' ? '<p class="note">บทนี้ครูให้ผ่านแล้ว ถ้าแก้ไขเพิ่ม ให้สร้างไฟล์ Word ใหม่ด้วย</p>' : ''}
-  <div class="card"><div class="chead"><h3>ขั้นที่ ${i + 1}: ${c.t}</h3><button type="button" class="aib" data-ai="?">${AI_ICON}ถาม AI วิธีทำขั้นนี้</button></div><p class="why">${c.why}</p><p class="warn" data-samplewarn ${isSample(L, i) ? '' : 'hidden'}>ขั้นนี้ยังเป็นข้อความตัวอย่าง แก้เป็นข้อมูลของกลุ่มเองก่อน จึงจะนับว่าทำเสร็จ</p>${E ? ex(E) : ''}${c.body()}</div>
-  <div class="nav">${i ? `<button class="btn ghost" data-card="${i - 1}">‹ ย้อนกลับ</button>` : '<span></span>'}${i < L.cards.length - 1 ? `<button class="btn" data-card="${i + 1}">ถัดไป ›</button>` : `<button class="btn gold" data-hub="${view.lv}">จบขั้นกรอกข้อมูล ›</button>`}</div>`;
+  <div class="card"><p class="stepn">ขั้นที่ ${i + 1} จาก ${L.cards.length}</p><h3>${c.t}</h3><p class="why">${c.why}</p><p class="warn" data-samplewarn ${isSample(L, i) ? '' : 'hidden'}>ขั้นนี้ยังเป็นข้อความตัวอย่าง แก้เป็นข้อมูลของกลุ่มเองก่อน จึงจะนับว่าทำเสร็จ</p><div class="howrow"><button type="button" class="lnk" data-ai="?">ไม่เข้าใจ ถาม AI วิธีทำ</button>${E ? ex(E) : ''}</div>${c.body()}</div>
+  <div class="nav stick">${i ? `<button class="btn ghost" data-card="${i - 1}" aria-label="ย้อนกลับ">‹</button>` : '<button class="btn ghost" data-map aria-label="กลับแผนที่">‹</button>'}${nextBtn(L, i)}</div>`;
 }
 const quest = (ok, no, t, d, act) => `<div class="quest ${ok ? 'ok' : ''}"><span class="q">${ok ? '✓' : no}</span><div><b>${t}</b><p>${d}</p></div>${act || ''}</div>`;
+/** สิ่งเดียวที่ควรทำต่อของด่านนี้ */
+function hubNext(L, miss, q, r, nx) {
+  const go1 = nx ? { b: `ไป${STAGE_META[nx.id].short} ›`, a: `data-level="${view.lv + 1}"` } : { b: 'ไปรวมเล่ม ›', a: 'data-final' };
+  if (miss.length) return { t: `เหลืออีก ${miss.length} ขั้น`, d: miss[0][0].t, b: 'ทำต่อ', a: `data-card="${miss[0][1]}"` };
+  if (!REVIEW[L.id] || G.admin) return { t: 'ด่านนี้ครบแล้ว', d: 'ไปด่านต่อไปได้เลย', ...go1 };
+  if (r && r.st === 'pass') return { t: 'ครูให้ผ่านแล้ว', d: 'ไปด่านต่อไปได้เลย', ...go1 };
+  if (r && r.st === 'fix') return { t: 'ครูให้แก้ไข', d: r.note || 'แก้แล้วกดส่งใหม่', b: 'แก้แล้ว ส่งใหม่', a: `data-submit="${L.id}"` };
+  if (r) return { t: 'ส่งแล้ว รอครูตรวจ', d: 'ระหว่างรอ ทำด่านต่อไปได้เลย', ...go1 };
+  if (!q || q.best < 4) return { t: 'เหลือสู้บอส 5 ข้อ', d: 'ตอบถูก 4 ข้อขึ้นไปจึงชนะ สู้ซ้ำได้', b: q ? 'สู้อีกครั้ง' : 'สู้บอส', a: `data-boss="${L.id}"` };
+  return { t: 'พร้อมส่งครูแล้ว', d: 'กดครั้งเดียว ระบบทำไฟล์และส่งให้', b: 'ส่งครู', a: `data-submit="${L.id}"` };
+}
 function hubView() {
   const L = LEVELS[view.lv], id = L.id, s = levelScore(L), miss = L.cards.map((c, i) => [c, i]).filter(([, i]) => !cardDone(L, i)), r = G.review[id], q = G.quiz[id], nx = LEVELS[view.lv + 1], ad = G.admin;
-  const doc = G.files.find(f => f.ch === id && f.auto && !f.pdf), pp = L.part || 'front';
+  const doc = G.files.find(f => f.ch === id && f.auto && !f.pdf), pp = L.part || 'front', H1 = hubNext(L, miss, q, r, nx), un = (t) => H1.a.startsWith(t);
   let n = 1;
-  return `${head(`ด่าน ${view.lv + 1}: ${STAGE_META[id].short}`)}${dots(L, -1)}
-  <div class="card">${quest(s.d === s.n, n++, `กรอกข้อมูล ${s.d}/${s.n} ขั้น ${starsHtml(s.stars)}`, miss.length ? `ยังขาด ${miss.map(([c, i]) => `<button class="lnk" data-card="${i}">${esc(c.t)}</button>`).join(' · ')}` : 'ครบทุกขั้นแล้ว')}
-  ${quest(s.d > 0, n++, 'ไฟล์ PDF', s.d ? 'อัปเดตเองเมื่อแก้ข้อมูล ดูได้ทั้งมือถือ ไอแพด และคอม' : 'เริ่มกรอกข้อมูลแล้วระบบทำให้เอง', `<button class="btn" data-pdf="${pp}">ดู PDF</button>`)}
-  ${REVIEW[id] ? quest(q && q.best >= 4, n++, 'สู้บอสประจำบท', q ? `ดีที่สุด ${q.best}/5 ข้อ สู้ไปแล้ว ${q.tries} ครั้ง${q.best < 4 ? ' ต้องได้ 4 ข้อขึ้นไปจึงชนะ' : ''}` : 'ตอบ 5 ข้อ ถูก 4 ข้อขึ้นไปจึงชนะ สู้ซ้ำได้', ad ? '' : `<button class="btn" data-boss="${id}">${q ? 'สู้อีกครั้ง' : 'สู้บอส'}</button>`) : ''}
-  ${L.part ? quest(!!doc, n++, 'สร้างไฟล์ Word', doc ? `สร้างล่าสุด ${esc(doc.at)} ถ้าแก้ข้อมูลให้สร้างใหม่` : 'จัดหน้าตามรูปแบบเล่มของวิทยาลัยให้อัตโนมัติ', `<button class="btn ${REVIEW[id] ? 'ghost' : 'gold'}" data-make="${L.part}">${doc ? 'สร้างใหม่' : 'สร้างไฟล์'}</button>`) : ''}
-  ${REVIEW[id] ? quest(r && r.st === 'pass', n++, 'ส่งครูตรวจ', r ? `<span class="tag ${r.st}">${RV[r.st]}</span> ${esc(r.at)}${r.score !== '' && r.score != null ? ` · คะแนน ${esc(r.score)}` : ''}${r.note ? `<br>ความเห็นครู: ${esc(r.note)}` : ''}` : dueTag(id) || 'ระบบสร้างไฟล์ Word ล่าสุดและส่งให้ในครั้งเดียว',
-    ad || (r && r.st === 'pass') ? '' : `<button class="btn gold" data-submit="${id}" ${s.d < s.n ? 'disabled' : ''}>${r ? 'ส่งใหม่' : 'ส่งครู'}</button>`) : ''}
-  <p class="status" id="mkst" role="status"></p></div>
-  <div class="panel"><h3>แนบไฟล์เพิ่มเติม</h3><p class="mut">รูปงาน แบบสอบถามที่สแกน หรือไฟล์ประกอบ (PDF, Word, PowerPoint, Excel, JPG, PNG ไม่เกิน 10 MB)</p><label class="btn sm ghost">เลือกไฟล์<input type="file" class="vh" data-up-ch="${id}" accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.jpg,.jpeg,.png"></label></div>
-  ${filesBox(id)}<div class="nav"><button class="btn ghost" data-map>‹ แผนที่</button>${nx ? `<button class="btn" data-level="${view.lv + 1}">ด่านต่อไป: ${STAGE_META[nx.id].short} ›</button>` : '<button class="btn" data-final>ด่านสุดท้าย: รวมเล่ม ›</button>'}</div>`;
+  return `${head(`ด่าน ${view.lv + 1}: ${STAGE_META[id].short}`)}
+  <div class="next"><div><h2>${esc(H1.t)}</h2><p>${esc(H1.d)}</p></div><button class="btn gold big" ${H1.a}>${esc(H1.b)}</button></div><p class="status" id="mkst" role="status"></p>
+  <div class="card">${quest(s.d === s.n, n++, `กรอกข้อมูล ${s.d}/${s.n} ขั้น ${starsHtml(s.stars)}`, miss.length ? `ยังขาด ${miss.map(([c, i]) => `<button class="lnk" data-card="${i}">${esc(c.t)}</button>`).join(' · ')}` : `ครบทุกขั้นแล้ว <button class="lnk" data-card="0">เปิดแก้ไข</button>`)}
+  ${REVIEW[id] ? quest(q && q.best >= 4, n++, 'สู้บอสประจำบท', q ? `ดีที่สุด ${q.best}/5 ข้อ สู้ไปแล้ว ${q.tries} ครั้ง` : 'ตอบ 5 ข้อ ถูก 4 ข้อขึ้นไปจึงชนะ สู้ซ้ำได้', ad || un('data-boss') ? '' : `<button class="btn ghost" data-boss="${id}">${q ? 'สู้อีกครั้ง' : 'สู้บอส'}</button>`) : ''}
+  ${REVIEW[id] ? quest(r && r.st === 'pass', n++, 'ส่งครูตรวจ', r ? `<span class="tag ${r.st}">${RV[r.st]}</span> ${esc(r.at)}${r.score !== '' && r.score != null ? ` · คะแนน ${esc(r.score)}` : ''}${r.note ? `<br>ความเห็นครู: ${esc(r.note)}` : ''}` : dueTag(id) || 'กรอกครบแล้วกดส่งได้เลย',
+    ad || un('data-submit') || (r && r.st === 'pass') ? '' : `<button class="btn ghost" data-submit="${id}" ${s.d < s.n ? 'disabled' : ''}>${r ? 'ส่งใหม่' : 'ส่งครู'}</button>`) : ''}
+  <div class="quest"><span class="q">PDF</span><div><b>ดูหน้าเล่มจริง</b><p>${s.d ? 'อัปเดตเองเมื่อแก้ข้อมูล' : 'เริ่มกรอกข้อมูลแล้วระบบทำให้เอง'}</p></div><button class="btn ghost" data-pdf="${pp}">ดู PDF</button></div></div>
+  <details class="panel more"><summary>ไฟล์ Word และแนบไฟล์</summary>${L.part ? `<p class="mut">${doc ? `สร้าง Word ล่าสุด ${esc(doc.at)}` : 'ตอนกดส่งครู ระบบสร้าง Word ให้เอง'}</p><button class="btn sm ghost" data-make="${L.part}">${doc ? 'สร้าง Word ใหม่' : 'สร้าง Word ตอนนี้'}</button>` : ''}
+  <p class="mut">แนบรูปงาน แบบสอบถามที่สแกน หรือไฟล์ประกอบ (PDF, Word, PowerPoint, Excel, JPG, PNG ไม่เกิน 10 MB)</p><label class="btn sm ghost">เลือกไฟล์<input type="file" class="vh" data-up-ch="${id}" accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.jpg,.jpeg,.png"></label>
+  ${filesBox(id)}</details>${un('data-level') || un('data-final') ? '' : `<div class="nav"><span></span>${nx ? `<button class="btn ghost" data-level="${view.lv + 1}">ข้ามไป${STAGE_META[nx.id].short} ›</button>` : '<button class="btn ghost" data-final>ข้ามไปรวมเล่ม ›</button>'}</div>`}`;
 }
 function finalView() {
   const w = checks(), r = G.review.all, doc = G.files.find(f => f.ch === 'all' && f.auto && !f.pdf);
@@ -202,7 +218,7 @@ function pinChanged(e) {
   openDlg(`<h2>รหัสกลุ่มถูกเปลี่ยน</h2><form id="rekey"><p>ถามรหัสใหม่จากครูหรือเพื่อนในกลุ่ม งานที่พิมพ์ไว้ยังอยู่ครบ</p><label class="f"><span>รหัสกลุ่มใหม่</span><input id="rkI" type="password" inputmode="numeric" maxlength="6" autocomplete="off"></label><p id="rkM" role="alert"></p><div class="dact"><button class="btn">ทำงานต่อ</button></div></form>`);
   $('#rekey').onsubmit = async (ev) => {
     ev.preventDefault(); const pin = $('#rkI').value.trim(), b = $('#rekey .btn'); if (!pin) return; b.disabled = true;
-    try { await run('openGroup', g.id, pin); g.key = pin; dlg.innerHTML = ''; dlg.close(); if (G === g) { if (dirty) saveNow(); else syncNow(); } }
+    try { await run('openGroup', g.id, pin); g.key = pin; if ((kept() || {}).id === g.id) lsSet(KEEP, JSON.stringify({ id: g.id, pin })); dlg.innerHTML = ''; dlg.close(); if (G === g) { if (dirty) saveNow(); else syncNow(); } }
     catch (er) { $('#rkM').innerHTML = `<span class="warn">${esc(errText(er))}</span>`; b.disabled = false; }
   };
   return true;
@@ -280,7 +296,7 @@ document.addEventListener('input', e => {
   else return;
   clearTimeout(calcT); calcT = setTimeout(() => {
     calc(); hud();
-    if (view.name === 'level') { const L = LEVELS[view.lv]; $$('.dots [data-card]').forEach(b => b.classList.toggle('ok', cardDone(L, +b.dataset.card))); const w = $('[data-samplewarn]'); if (w) w.hidden = !isSample(L, view.card); }
+    if (view.name === 'level') { const L = LEVELS[view.lv]; $$('.dots [data-card]').forEach(b => b.classList.toggle('ok', cardDone(L, +b.dataset.card))); const w = $('[data-samplewarn]'); if (w) w.hidden = !isSample(L, view.card); const nb = $('#nextB'); if (nb) nb.outerHTML = nextBtn(L, view.card); }
   }, 150);
 });
 document.addEventListener('change', async e => {
@@ -305,6 +321,7 @@ document.addEventListener('click', async e => {
   if (D.go) { const [l, c] = D.go.split(',').map(Number); return go({ name: 'level', lv: l, card: c }); }
   if (D.map !== undefined || t.id === 'bMap') return go({ name: 'map' });
   if (D.final !== undefined) return go({ name: 'final' });
+  if (D.brief !== undefined) return briefOpen();
   if (D.boss) return startBoss(D.boss);
   if (t.id === 'atk') return attack(t);
   if (D.add) { get(D.add).push(clone(JSON.parse(D.blank))); queueSave(); return render(); }
@@ -351,14 +368,16 @@ async function playVideo() {
 $('#vPlay').onclick = playVideo;
 
 // ===== เข้ากลุ่ม =====
-const LAST = 'v5b-last';
+const LAST = 'v5b-last', KEEP = 'v5b-keep'; // KEEP = เข้ากลุ่มเดิมได้ทันทีบนเครื่องส่วนตัว
+const kept = () => { try { const k = JSON.parse(lsGet(KEEP)); return k && k.id && k.pin ? k : null; } catch { return null; } };
 const show = (id) => ['gate', 'app', 'teach'].forEach(k => { $('#' + k).hidden = k !== id; });
 function gateTab(isNew) { $('#cExist').setAttribute('aria-selected', !isNew); $('#cNew').setAttribute('aria-selected', !!isNew); $('#gExist').hidden = isNew; $('#gNew').hidden = !isNew; }
 function drawGroups() {
-  const q = $('#gq').value.trim().toLowerCase(), last = lsGet(LAST);
+  const q = $('#gq').value.trim().toLowerCase(), last = lsGet(LAST); $('#gate').classList.toggle('back', !!last); // เคยเข้าแล้ว ให้ช่องเข้ากลุ่มอยู่บนสุด
   const list = GROUPS.filter(g => !q || `${g.name} ${g.cls} ${g.title}`.toLowerCase().includes(q)).sort((a, b) => (b.id === last) - (a.id === last));
-  $('#glist').innerHTML = list.length ? list.map(g => `<button class="gitem ${g.id === last ? 'last' : ''}" data-gid="${g.id}"><span><b>${esc(g.name)}</b><small>${esc(g.cls)}${g.title ? ' · ' + esc(g.title) : ''}</small><small>${g.id === last ? 'เข้าล่าสุดบนเครื่องนี้ · ' : ''}แก้ไข ${esc(g.updated)}</small></span><span class="tag ${g.passed === 5 ? 'pass' : ''}">ผ่าน ${g.passed}/5 บท</span></button>`).join('')
-    : `<p class="mut">${GROUPS.length ? 'ไม่พบกลุ่มที่ค้นหา' : 'ยังไม่มีกลุ่ม กด “ตั้งกลุ่มใหม่” ด้านบน'}</p>`;
+  const kp = !q && kept(), kg = kp && GROUPS.find(g => g.id === kp.id);
+  $('#glist').innerHTML = (kg ? `<div class="resume"><button class="btn gold big" id="goKept">ทำต่อ: ${esc(kg.name)} ›</button><button class="lnk" id="noKept">ไม่ใช่กลุ่มฉัน ลืมรหัสในเครื่องนี้</button></div>` : '') + (list.length ? list.map(g => `<button class="gitem ${g.id === last ? 'last' : ''}" data-gid="${g.id}"><span><b>${esc(g.name)}</b><small>${esc(g.cls)}${g.title ? ' · ' + esc(g.title) : ''}</small><small>${g.id === last ? 'เข้าล่าสุดบนเครื่องนี้ · ' : ''}แก้ไข ${esc(g.updated)}</small></span><span class="tag ${g.passed === 5 ? 'pass' : ''}">ผ่าน ${g.passed}/5 บท</span></button>`).join('')
+    : `<p class="mut">${GROUPS.length ? 'ไม่พบกลุ่มที่ค้นหา' : 'ยังไม่มีกลุ่ม กด “ตั้งกลุ่มใหม่” ด้านบน'}</p>`);
 }
 async function loadGate() {
   try { const r = await run('bootstrap'); GROUPS = r.groups; SET = r.settings; OWNER = r.owner; $('#gSub').textContent = `สำหรับนักเรียนนักศึกษาฝึกงาน ${SET['ชื่อวิทยาลัย'] || ''} ปีการศึกษา ${SET['ปีการศึกษา'] || ''}`; drawGroups(); if (!GROUPS.length) gateTab(true);
@@ -384,15 +403,18 @@ $('#gq').oninput = drawGroups;
 $('#nLevel').onchange = (e) => { const s = e.target.value.endsWith('ชั้นสูง'), c = $('#nCls'); if (/^ปว[ชส]\. \d\/\d$/.test(c.value)) c.value = s ? 'ปวส. 2/1' : 'ปวช. 3/1'; };
 $('#glist').addEventListener('click', e => {
   if (e.target.id === 'reGate') return loadGate();
+  if (e.target.id === 'noKept') { lsSet(KEEP, null); return drawGroups(); }
+  if (e.target.id === 'goKept') { const k = kept(), t = e.target; t.disabled = true; t.textContent = 'กำลังเปิด…'; run('openGroup', k.id, k.pin).then(r => enter(r, k.pin), er => { if (/รหัสกลุ่มไม่ถูกต้อง/.test(errText(er))) lsSet(KEEP, null); toast(errText(er), 6000); drawGroups(); }); return; }
   const b = e.target.closest('[data-gid]'); if (!b) return;
   drawGroups();
   const g = GROUPS.find(x => x.id === b.dataset.gid), el = $(`[data-gid="${g.id}"]`);
-  el.outerHTML = `<form class="gitem last" style="cursor:default" id="pinF"><span><b>${esc(g.name)}</b><label class="f"><span>รหัสกลุ่ม</span><input id="pinIn" inputmode="numeric" maxlength="6" type="password" autocomplete="off"></label><small id="pinMsg" role="alert"></small></span><button class="btn">เข้ากลุ่ม</button></form>`;
+  el.outerHTML = `<form class="gitem last" style="cursor:default" id="pinF"><span><b>${esc(g.name)}</b><label class="f"><span>รหัสกลุ่ม</span><input id="pinIn" inputmode="numeric" maxlength="6" type="password" autocomplete="off"></label><label class="chk"><input type="checkbox" id="pinKeep" ${matchMedia('(pointer:coarse)').matches ? 'checked' : ''}> เครื่องนี้ของฉัน ครั้งหน้าไม่ต้องใส่รหัส</label><small id="pinMsg" role="alert"></small></span><button class="btn">เข้ากลุ่ม</button></form>`;
   $('#pinIn').focus();
   $('#pinF').onsubmit = async (ev) => {
     ev.preventDefault(); const pin = $('#pinIn').value.trim(), bt = $('#pinF button'); if (!pin) return;
     bt.disabled = true; bt.textContent = 'กำลังเปิด…';
-    try { enter(await run('openGroup', g.id, pin), pin); }
+    const keep = $('#pinKeep').checked;
+    try { const r = await run('openGroup', g.id, pin); lsSet(KEEP, keep ? JSON.stringify({ id: g.id, pin }) : null); enter(r, pin); }
     catch (er) { const m = $('#pinMsg'); if (m) { m.textContent = errText(er); m.style.color = 'var(--bad)'; bt.disabled = false; bt.textContent = 'เข้ากลุ่ม'; $('#pinIn').select(); } else toast(errText(er)); }
   };
 });

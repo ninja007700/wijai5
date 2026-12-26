@@ -256,6 +256,26 @@ function msgView() {
   $('#cdone').onclick = async (e) => { e.target.disabled = true; try { await run('chatDone', TK, g.id); await loadAdmin(); drawAdmin(); } catch (er) { toast(errText(er)); e.target.disabled = false; } };
 }
 
+// ---------- AI ช่วยคิด ----------
+const AIM = { haiku: ['Haiku 5.5 ประหยัดสุด', 'ราว 0.02–0.05 บาทต่อครั้ง'], sonnet: ['Sonnet 5.6 ตัวกลาง', 'ราว 0.5–1 บาทต่อครั้ง ภาษาละเอียดกว่า'] };
+function aiPanel() {
+  const A = TD.ai; if (!A) return '';
+  return `<section class="panel" id="aiPan" style="margin-top:22px"><h3>AI ช่วยคิด</h3><p>${A.has ? (A.on ? '<span class="tag pass">เปิดใช้อยู่</span>' : '<span class="tag">ปิดอยู่</span>') : '<span class="tag fix">ยังไม่ได้ใส่คีย์</span>'} วันนี้ใช้ ${A.today}/${A.cap} ครั้ง · เดือนนี้ ${A.month} ครั้ง ประมาณ $${A.usd.toFixed(A.usd < 1 ? 4 : 2)}</p>
+  <p class="mut">นักเรียนใช้ได้หัวข้อละ ${A.max} ครั้งต่อกลุ่มต่อวัน คำตอบทั้งหมดดูย้อนหลังได้ในแท็บ “ประวัติ AI” ของฐานข้อมูล</p>
+  <form id="aiF"><label class="f"><span>คีย์ Claude API</span><small>สร้างได้ที่ <a href="https://platform.claude.com/keys/api-keys" target="_blank" rel="noopener">หน้า API keys ของ Claude Console</a> วางครั้งเดียว ระบบเก็บไว้และไม่แสดงอีก ห้ามส่งคีย์ให้ใคร</small><input id="aiKy" type="password" autocomplete="off" spellcheck="false" placeholder="${A.has ? 'มีคีย์แล้ว เว้นว่าง = ใช้คีย์เดิม' : 'sk-ant-…'}"></label>
+  <fieldset class="qz" style="margin:0"><legend>โมเดล</legend>${Object.entries(AIM).map(([k, v]) => `<label class="opt"><input type="radio" name="aiMd" value="${k}" ${A.model === k ? 'checked' : ''}><span><b>${v[0]}</b><br><small class="mut">${v[1]}</small></span></label>`).join('')}</fieldset>
+  <div class="g2"><label class="f"><span>ใช้ได้ทั้งระบบต่อวัน (ครั้ง)</span><input id="aiCp" inputmode="numeric" value="${A.cap}"></label><label class="chk"><input type="checkbox" id="aiOnB" ${A.on ? 'checked' : ''}> เปิดให้นักเรียนใช้</label></div>
+  <div class="dact"><button class="btn gold">บันทึก AI</button><button type="button" class="btn ghost" id="aiTs" ${A.has ? '' : 'disabled'}>ทดสอบ AI</button>${A.has ? '<button type="button" class="btn ghost" id="aiDr">ลบคีย์</button>' : ''}</div><div id="aiMg" role="status"></div></form></section>`;
+}
+function aiBind() {
+  if (!TD.ai) return;
+  const redo = (msg) => { $('#aiPan').outerHTML = aiPanel(); aiBind(); $('#aiMg').innerHTML = `<p class="note">${esc(msg)}</p>`; };
+  const save = async (b, drop) => { b.disabled = true; try { TD.ai = await run('aiSetup', TK, { key: drop ? '' : $('#aiKy').value.trim(), model: ($('[name=aiMd]:checked') || {}).value, cap: $('#aiCp').value, on: $('#aiOnB').checked, drop }); redo(drop ? 'ลบคีย์แล้ว นักเรียนกลับไปใช้วิธีคัดลอกคำสั่ง' : 'บันทึกแล้ว กด “ทดสอบ AI” เพื่อดูว่าใช้ได้จริง'); } catch (e) { bad('#aiMg', e); b.disabled = false; } };
+  $('#aiF').onsubmit = (e) => { e.preventDefault(); save($('#aiF .btn.gold')); };
+  if ($('#aiDr')) $('#aiDr').onclick = (e) => { const b = e.target; if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'กดอีกครั้งเพื่อลบคีย์'; return; } save(b, true); };
+  $('#aiTs').onclick = async (e) => { const b = e.target; b.disabled = true; $('#aiMg').innerHTML = '<p class="mut">กำลังถาม AI…</p>'; try { const r = await run('aiTest', TK); TD.ai = r.ai; redo('ใช้ได้แล้ว AI ตอบว่า: ' + r.text); } catch (er) { bad('#aiMg', er); b.disabled = false; } };
+}
+
 // ---------- ตั้งค่า ----------
 function setView() {
   const S = TD.settings, val = (k) => esc(S[k] || ''), inp = (k, a = '') => `<label class="f"><span>${k}</span><input ${a} data-s="${k}" value="${val(k)}"></label>`;
@@ -264,7 +284,8 @@ function setView() {
   <section class="panel"><h3>ข้อมูลที่ใช้กับกลุ่มใหม่</h3><div class="g2">${['ชื่อวิทยาลัย', 'สาขาวิชา', 'ครูที่ปรึกษา', 'ตำแหน่งครูที่ปรึกษา', 'ภาคเรียน', 'ปีการศึกษา'].map(k => inp(k)).join('')}
   <label class="f"><span>เปิดรับกลุ่มใหม่</span><select data-s="เปิดรับกลุ่มใหม่"><option ${S['เปิดรับกลุ่มใหม่'] !== 'ปิด' ? 'selected' : ''}>เปิด</option><option ${S['เปิดรับกลุ่มใหม่'] === 'ปิด' ? 'selected' : ''}>ปิด</option></select></label>${inp('ลิงก์วิดีโอสอนใช้งาน', 'type="url" placeholder="https://…"')}${inp('ลิงก์สำหรับส่งนักเรียน', 'type="url" placeholder="เว้นว่าง = ลิงก์ตรงของ Google"')}</div></section>
   <p id="sm" role="alert"></p><button class="btn gold big">บันทึกการตั้งค่า</button></form>
-  <section class="panel" style="margin-top:22px"><h3>PIN แอดมิน</h3><p class="mut">ใช้เข้าหน้านี้จากเครื่องที่ไม่ได้เข้าสู่ระบบด้วยบัญชี Google เจ้าของ ห้ามบอกนักเรียน</p>${TD.adminPin ? '<p class="pinnow" id="apin"><button type="button" class="btn sm ghost" id="apb">ดู PIN ที่ใช้อยู่</button></p>' : ''}<form id="cf" class="inl">${OWNER ? '' : '<input id="cO" type="password" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="PIN เดิม" aria-label="PIN เดิม">'}<input id="cN" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="PIN ใหม่ ตัวเลข 4 ตัว" aria-label="PIN ใหม่"><button class="btn">เปลี่ยน PIN</button></form><div id="cm" role="status"></div></section>`;
+  <section class="panel" style="margin-top:22px"><h3>PIN แอดมิน</h3><p class="mut">ใช้เข้าหน้านี้จากเครื่องที่ไม่ได้เข้าสู่ระบบด้วยบัญชี Google เจ้าของ ห้ามบอกนักเรียน</p>${TD.adminPin ? '<p class="pinnow" id="apin"><button type="button" class="btn sm ghost" id="apb">ดู PIN ที่ใช้อยู่</button></p>' : ''}<form id="cf" class="inl">${OWNER ? '' : '<input id="cO" type="password" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="PIN เดิม" aria-label="PIN เดิม">'}<input id="cN" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="PIN ใหม่ ตัวเลข 4 ตัว" aria-label="PIN ใหม่"><button class="btn">เปลี่ยน PIN</button></form><div id="cm" role="status"></div></section>${aiPanel()}`;
+  aiBind();
   $('#sf').onsubmit = async (e) => { e.preventDefault(); const b = $('#sf .btn.gold'); b.disabled = true; $('#sm').textContent = ''; try { TD.settings = SET = await run('saveSettings', TK, Object.fromEntries($$('[data-s]', TEACH).map(x => [x.dataset.s, x.value]))); toast('บันทึกการตั้งค่าแล้ว'); } catch (er) { bad('#sm', er); } b.disabled = false; };
   if ($('#apb')) $('#apb').onclick = () => { $('#apin').innerHTML = `PIN ที่ใช้อยู่ <b class="bigpin">${esc(TD.adminPin)}</b>`; };
   $('#cf').onsubmit = async (e) => { e.preventDefault(); const b = $('#cf .btn'), nw = $('#cN').value.trim(); if (!/^\d{4}$/.test(nw)) return bad('#cm', 'PIN แอดมินต้องเป็นตัวเลข 4 ตัว'); b.disabled = true; try { await run('setAdminCode', TK, OWNER ? '' : $('#cO').value, nw); if (TD.adminPin) { TD.adminPin = nw; $('#apin').innerHTML = `PIN ที่ใช้อยู่ <b class="bigpin">${esc(nw)}</b>`; } $('#cf').reset(); $('#cm').innerHTML = '<p class="note">เปลี่ยน PIN แอดมินแล้ว ครั้งต่อไปใช้ PIN ใหม่</p>'; } catch (er) { bad('#cm', er); } b.disabled = false; };

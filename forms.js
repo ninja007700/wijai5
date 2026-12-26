@@ -62,7 +62,7 @@ const rep = (p, title, item, blank, o = {}) => `<div class="rep"><div class="rep
   ${get(p).map((_, i) => `<div class="repitem"><div class="repno">${i + 1}</div><div class="repbody">${item(`${p}.${i}`, i)}</div>
   <div class="repctl"><button class="ic" title="เลื่อนขึ้น" aria-label="เลื่อนขึ้น" data-up="${p}" data-i="${i}">↑</button><button class="ic" title="ลบ" aria-label="ลบ" data-del="${p}" data-i="${i}">✕</button></div></div>`).join('')}</div>`;
 const hT = (k, label, ph) => `<label class="f"><span>${label}</span><input id="h_${k}" data-h="${k}" value="${esc(H[k] || '')}" placeholder="${esc(ph || '')}"></label>`;
-const helper = (title, inner, btn, act) => `<div class="helper"><b>ตัวช่วยเขียน: ${title}</b><div class="g2">${inner}</div><button class="btn gold sm" data-act="${act}">${btn}</button></div>`;
+const helper = (title, inner, btn, act) => aiOn() && act !== 'hRes' ? `<details class="helper"><summary>ไม่ใช้ AI: เติมคำในช่องว่างให้ระบบเรียบเรียง</summary><div class="g2">${inner}</div><button class="btn gold sm" data-act="${act}">${btn}</button></details>` : `<div class="helper"><b>ตัวช่วยเขียน: ${title}</b><div class="g2">${inner}</div><button class="btn gold sm" data-act="${act}">${btn}</button></div>`;
 const ex = (t) => `<details class="ex"><summary>ดูตัวอย่าง</summary><div>${esc(t)}</div></details>`;
 const TITLE = () => lines(state.cover.titleTh).join('');
 const advTxt = () => state.cover.advisors.filter(a => has(a.name)).map(a => `${a.name}${a.pos ? ' ' + a.pos.replace(/[().]/g, '').trim() : ''}`).join(' และ ');
@@ -88,7 +88,7 @@ const LEVELS = [
       done: () => has(state.cover.titleTh) && has(state.cover.major) && has(state.cover.college) && has(state.cover.year) },
   ] },
   { id: 'front', name: 'กิตติกรรมประกาศและบทคัดย่อ', d: 'คำขอบคุณ และย่อทั้งเล่มใน 1 หน้า', part: 'front', cards: [
-    { t: 'กิตติกรรมประกาศ', why: 'หน้าขอบคุณผู้ช่วยให้โครงการสำเร็จ 3 ย่อหน้า ไม่เกิน 1 หน้า ใช้ตัวช่วยเขียนด้านล่างเติมคำในช่องว่าง แล้วกดปุ่ม ระบบเรียบเรียงให้',
+    { t: 'กิตติกรรมประกาศ', why: 'หน้าขอบคุณผู้ช่วยให้โครงการสำเร็จ 3 ย่อหน้า ไม่เกิน 1 หน้า กดให้ AI ร่าง หรือเติมคำในช่องว่างให้ระบบเรียบเรียง',
       body: () => `${helper('กิตติกรรมประกาศ', hT('org', 'ชื่อสถานประกอบการที่ฝึกงาน', 'ศูนย์กระจายสินค้า... บริษัท... จำกัด') + hT('start', 'ฝึกงานตั้งแต่วันที่', state.ch1.start || '25 มีนาคม พ.ศ. 2569') + hT('end', 'ถึงวันที่', state.ch1.end || '21 สิงหาคม พ.ศ. 2569'), 'เรียบเรียงกิตติกรรมประกาศให้', 'hAck')}
         ${fA('ack.text', 'ข้อความกิตติกรรมประกาศ', 'Enter = ขึ้นย่อหน้าใหม่ แก้ไขเพิ่มได้', 10)}${fT('ack.date', 'เดือน ปี ท้ายหน้า', '', { ph: 'สิงหาคม 2569' })}`,
       done: () => has(state.ack.text) && has(state.ack.date) },
@@ -97,7 +97,7 @@ const LEVELS = [
       done: () => has(state.abs.keywords) },
   ] },
   { id: 'ch1', name: 'บทที่ 1 บทนำ', d: 'ที่มา วัตถุประสงค์ ขอบเขต', part: 'ch1', cards: [
-    { t: 'ที่มาและความสำคัญ', why: 'เล่าแบบกรวยคว่ำ 3 ย่อหน้า: สถานประกอบการ › ปัญหาที่พบพร้อมตัวเลข › “ดังนั้น คณะผู้จัดทำจึง...” เติมคำในตัวช่วยเขียน แล้วกดปุ่ม',
+    { t: 'ที่มาและความสำคัญ', why: 'เล่าแบบกรวยคว่ำ 3 ย่อหน้า: สถานประกอบการ › ปัญหาที่พบพร้อมตัวเลข › “ดังนั้น คณะผู้จัดทำจึง...” กดให้ AI ร่าง หรือเติมคำในช่องว่างให้ระบบเรียบเรียง',
       body: () => `${helper('ที่มาและความสำคัญ', hT('org', 'สถานประกอบการ', 'บริษัท... จำกัด') + hT('biz', 'ประกอบธุรกิจ', 'ร้านค้าสะดวกซื้อ / รับออกแบบสื่อสิ่งพิมพ์') + hT('dept', 'แผนกที่ฝึกงาน', 'แผนกกราฟิก') + hT('duty', 'มีหน้าที่', 'ออกแบบป้ายโฆษณาให้ลูกค้า') + hT('prob', 'ปัญหาที่พบ', 'งานออกแบบถูกแก้ไขหลายรอบ') + hT('num', 'ตัวเลขยืนยันปัญหา', 'เฉลี่ย 4 รอบต่องาน') + hT('impact', 'ผลกระทบ', 'ส่งงานล่าช้า ลูกค้าไม่พอใจ') + hT('plan', 'โครงการนี้จะทำเพื่อ', 'ลดจำนวนรอบการแก้ไขงาน'), 'เรียบเรียงที่มาให้', 'hBg')}
         ${fA('ch1.bg', '1.1 ที่มาและความสำคัญของโครงการ', 'Enter = ย่อหน้าใหม่ แก้ไขเพิ่มได้', 10)}`,
       done: () => lines(state.ch1.bg).length >= 2 },
