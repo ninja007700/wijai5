@@ -215,11 +215,12 @@ function pinChanged(e) {
   if (!G || G.admin || !/รหัสกลุ่มไม่ถูกต้อง/.test(errText(e))) return false;
   if ($('#rekey')) return true;
   const g = G;
-  openDlg(`<h2>รหัสกลุ่มถูกเปลี่ยน</h2><form id="rekey"><p>ถามรหัสใหม่จากครูหรือเพื่อนในกลุ่ม งานที่พิมพ์ไว้ยังอยู่ครบ</p><label class="f"><span>รหัสกลุ่มใหม่</span><input id="rkI" type="password" inputmode="numeric" maxlength="6" autocomplete="off"></label><p id="rkM" role="alert"></p><div class="dact"><button class="btn">ทำงานต่อ</button></div></form>`);
+  openDlg(`<h2>รหัสกลุ่มถูกเปลี่ยน</h2><form id="rekey" data-lock><p>ถามรหัสใหม่จากครูหรือเพื่อนในกลุ่ม งานที่พิมพ์ไว้ยังอยู่ครบ</p><label class="f"><span>รหัสกลุ่มใหม่</span>${pinBox('rkI', 'รหัสกลุ่มใหม่', 1)}</label><p id="rkM" role="alert"></p><div class="dact"><button class="btn">ทำงานต่อ</button></div></form>`);
+  $('#rkI').addEventListener('input', () => { if (PIN4.test($('#rkI').value)) $('#rekey').requestSubmit(); });
   $('#rekey').onsubmit = async (ev) => {
-    ev.preventDefault(); const pin = $('#rkI').value.trim(), b = $('#rekey .btn'); if (!pin) return; b.disabled = true;
+    ev.preventDefault(); const pin = $('#rkI').value.trim(), b = $('#rekey .btn'); if (!pin || b.disabled) return; b.disabled = true;
     try { await run('openGroup', g.id, pin); g.key = pin; if ((kept() || {}).id === g.id) lsSet(KEEP, JSON.stringify({ id: g.id, pin })); dlg.innerHTML = ''; dlg.close(); if (G === g) { if (dirty) saveNow(); else syncNow(); } }
-    catch (er) { $('#rkM').innerHTML = `<span class="warn">${esc(errText(er))}</span>`; b.disabled = false; }
+    catch (er) { $('#rkM').innerHTML = `<span class="warn">${esc(errText(er))}</span>`; b.disabled = false; $('#rkI').value = ''; pinDraw($('#rkI')); $('#rkI').focus(); }
   };
   return true;
 }
@@ -400,35 +401,69 @@ function leave() { const back = G.admin && G.id; HELPCHAT.stop(); G = null; stat
 $('#cExist').onclick = () => gateTab(false);
 $('#cNew').onclick = () => gateTab(true);
 $('#gq').oninput = drawGroups;
-$('#nLevel').onchange = (e) => { const s = e.target.value.endsWith('ชั้นสูง'), c = $('#nCls'); if (/^ปว[ชส]\. \d\/\d$/.test(c.value)) c.value = s ? 'ปวส. 2/1' : 'ปวช. 3/1'; };
+$('#nLevel').onchange = (e) => { const s = e.target.value.endsWith('ชั้นสูง'), c = $('#nCls'); if (/^ปว[ชส]\. \d$/.test(c.value.trim())) c.value = s ? 'ปวส. 2' : 'ปวช. 3'; };
 $('#glist').addEventListener('click', e => {
   if (e.target.id === 'reGate') return loadGate();
   if (e.target.id === 'noKept') { lsSet(KEEP, null); return drawGroups(); }
-  if (e.target.id === 'goKept') { const k = kept(), t = e.target; t.disabled = true; t.textContent = 'กำลังเปิด…'; run('openGroup', k.id, k.pin).then(r => enter(r, k.pin), er => { if (/รหัสกลุ่มไม่ถูกต้อง/.test(errText(er))) lsSet(KEEP, null); toast(errText(er), 6000); drawGroups(); }); return; }
+  if (e.target.id === 'goKept') { const k = kept(), t = e.target; t.disabled = true; t.textContent = 'กำลังเปิด…'; run('openGroup', k.id, k.pin).then(r => { enter(r, k.pin); if (r.short) pinRenew(); }, er => { if (/รหัสกลุ่มไม่ถูกต้อง/.test(errText(er))) lsSet(KEEP, null); toast(errText(er), 6000); drawGroups(); }); return; }
   const b = e.target.closest('[data-gid]'); if (!b) return;
   drawGroups();
-  const g = GROUPS.find(x => x.id === b.dataset.gid), el = $(`[data-gid="${g.id}"]`);
-  el.outerHTML = `<form class="gitem last" style="cursor:default" id="pinF"><span><b>${esc(g.name)}</b><label class="f"><span>รหัสกลุ่ม</span><input id="pinIn" inputmode="numeric" maxlength="6" type="password" autocomplete="off"></label><label class="chk"><input type="checkbox" id="pinKeep" ${matchMedia('(pointer:coarse)').matches ? 'checked' : ''}> เครื่องนี้ของฉัน ครั้งหน้าไม่ต้องใส่รหัส</label><small id="pinMsg" role="alert"></small></span><button class="btn">เข้ากลุ่ม</button></form>`;
-  $('#pinIn').focus();
+  const g = GROUPS.find(x => x.id === b.dataset.gid), old = g.lock === 'old', el = $(`[data-gid="${g.id}"]`);
+  if (g.lock === 'new') return pinFirst(g);
+  el.outerHTML = `<form class="gitem last" style="cursor:default" id="pinF"><span><b>${esc(g.name)}</b><label class="f"><span>${old ? 'รหัสเดิมของกลุ่ม' : 'รหัสกลุ่ม 4 ตัว'}</span>${old ? '<input id="pinIn" inputmode="numeric" maxlength="6" type="password" autocomplete="off"><small>กลุ่มนี้ใช้รหัสแบบเก่า ใส่รหัสเดิมครั้งนี้ แล้วระบบให้ตั้งใหม่เป็น 4 ตัว</small>' : pinBox('pinIn', 'รหัสกลุ่ม', 1)}</label><label class="chk"><input type="checkbox" id="pinKeep" ${matchMedia('(pointer:coarse)').matches ? 'checked' : ''}> เครื่องนี้ของฉัน ครั้งหน้าไม่ต้องใส่รหัส</label><small id="pinMsg" role="alert"></small></span><button class="btn">เข้ากลุ่ม</button></form>`;
+  $('#pinIn').focus({ preventScroll: true }); $('#pinF').scrollIntoView({ block: 'center' }); if (!old) $('#pinIn').addEventListener('input', () => { if (PIN4.test($('#pinIn').value)) $('#pinF').requestSubmit(); });
   $('#pinF').onsubmit = async (ev) => {
-    ev.preventDefault(); const pin = $('#pinIn').value.trim(), bt = $('#pinF button'); if (!pin) return;
+    ev.preventDefault(); const pin = $('#pinIn').value.trim(), bt = $('#pinF button'); if (bt.disabled) return; if (!pin || !old && !PIN4.test(pin)) return $('#pinIn').focus();
     bt.disabled = true; bt.textContent = 'กำลังเปิด…';
     const keep = $('#pinKeep').checked;
-    try { const r = await run('openGroup', g.id, pin); lsSet(KEEP, keep ? JSON.stringify({ id: g.id, pin }) : null); enter(r, pin); }
-    catch (er) { const m = $('#pinMsg'); if (m) { m.textContent = errText(er); m.style.color = 'var(--bad)'; bt.disabled = false; bt.textContent = 'เข้ากลุ่ม'; $('#pinIn').select(); } else toast(errText(er)); }
+    try { const r = await run('openGroup', g.id, pin); lsSet(KEEP, keep ? JSON.stringify({ id: g.id, pin }) : null); enter(r, pin); if (r.short) pinRenew(); }
+    catch (er) { const m = $('#pinMsg'); if (m) { m.textContent = errText(er); m.style.color = 'var(--bad)'; bt.disabled = false; bt.textContent = 'เข้ากลุ่ม'; $('#pinIn').value = ''; pinDraw($('#pinIn')); $('#pinIn').focus(); } else toast(errText(er)); }
   };
 });
+// ---------- รหัส 4 ช่อง ----------
+const PIN4 = /^\d{4}$/;
+/** ช่องรหัส 4 ช่อง ใช้ช่องพิมพ์จริงช่องเดียววางทับ จึงวางรหัสและลบได้ปกติ ; hide = แสดงเป็นจุด */
+function pinBox(id, label, hide) { return `<span class="pin4" ${hide ? 'data-hide' : ''}><input id="${id}" inputmode="numeric" maxlength="4" autocomplete="off" aria-label="${label}"><i></i><i></i><i></i><i></i></span>`; }
+function pinDraw(el) { const b = el.closest('.pin4'); if (!b) return; const v = el.value = el.value.replace(/[๐-๙]/g, c => '๐๑๒๓๔๕๖๗๘๙'.indexOf(c)).replace(/\D/g, '').slice(0, 4); $$('i', b).forEach((x, i) => { x.textContent = v[i] ? (b.dataset.hide !== undefined ? '●' : v[i]) : ''; x.classList.toggle('now', i === Math.min(v.length, 3)); }); }
+document.addEventListener('input', (e) => { if (e.target.closest && e.target.closest('.pin4')) pinDraw(e.target); }, true);
+document.addEventListener('focusin', (e) => { if (e.target.closest && e.target.closest('.pin4')) pinDraw(e.target); });
+const keepBox = () => `<label class="chk"><input type="checkbox" id="pwK" ${matchMedia('(pointer:coarse)').matches ? 'checked' : ''}> เครื่องนี้ของฉัน ครั้งหน้าไม่ต้องใส่รหัส</label>`;
+/** กลุ่มที่ตั้งแล้วแต่ยังไม่มีรหัส: ตั้งก่อนจึงเข้าได้ ทำครั้งเดียว */
+function pinFirst(g) {
+  openDlg(`<h2>ตั้งรหัสกลุ่มก่อนเริ่ม</h2><p>กลุ่ม <b>${esc(g.name)}</b> ยังไม่มีรหัส ตั้งครั้งเดียว ครั้งหน้าใช้รหัสนี้เข้ากลุ่มได้เลย</p><form id="pwF"><label class="f"><span>ชื่อสมาชิกในกลุ่ม 1 คน</span><small>พิมพ์ชื่อจริงของคุณ เพื่อยืนยันว่าอยู่กลุ่มนี้</small><input id="pwN" maxlength="80" autocomplete="off"></label><label class="f"><span>ตั้งรหัสใหม่ ตัวเลข 4 ตัว</span>${pinBox('pwP', 'รหัสกลุ่มใหม่')}</label>${keepBox()}<p id="pwM" role="alert"></p><div class="dact"><button class="btn gold">ตั้งรหัสและเข้ากลุ่ม</button><button type="button" class="btn ghost" data-close>ยกเลิก</button></div></form>`);
+  $('#pwN').focus();
+  $('#pwF').onsubmit = async (e) => {
+    e.preventDefault(); const b = $('#pwF .btn'), who = $('#pwN').value.trim(), pin = $('#pwP').value, bad_ = (t) => { $('#pwM').innerHTML = `<span class="warn" style="display:block">${esc(t)}</span>`; };
+    if (!who) { bad_('พิมพ์ชื่อสมาชิกในกลุ่มก่อน'); return $('#pwN').focus(); } if (!PIN4.test(pin)) { bad_('ใส่รหัสให้ครบ 4 ตัว'); return $('#pwP').focus(); }
+    b.disabled = true; b.textContent = 'กำลังตั้งรหัส…'; const keep = $('#pwK').checked;
+    try { const r = await run('claimPin', g.id, who, pin); g.lock = 'ok'; lsSet(KEEP, keep ? JSON.stringify({ id: g.id, pin }) : null); dlg.close(); enter(r, pin); toast('ตั้งรหัสแล้ว บอกรหัสนี้กับเพื่อนในกลุ่มด้วย', 6000); }
+    catch (er) { bad_(errText(er)); b.disabled = false; b.textContent = 'ตั้งรหัสและเข้ากลุ่ม'; if (/ตั้งรหัสแล้ว/.test(errText(er))) loadGate(); }
+  };
+}
+/** เข้าด้วยรหัสแบบเก่า 5–6 ตัว: ตั้งใหม่เป็น 4 ตัวก่อนทำงานต่อ */
+function pinRenew() {
+  const g = G;
+  openDlg(`<h2>ตั้งรหัสกลุ่มใหม่เป็น 4 ตัว</h2><p>รหัสกลุ่มเปลี่ยนเป็นตัวเลข 4 ตัวแล้ว ตั้งครั้งเดียว แล้วบอกเพื่อนในกลุ่ม</p><form id="pwF" data-lock><label class="f"><span>รหัสใหม่</span>${pinBox('pwP', 'รหัสกลุ่มใหม่')}</label><p id="pwM" role="alert"></p><div class="dact"><button class="btn gold">บันทึกรหัส</button></div></form>`);
+  $('#pwP').focus();
+  $('#pwF').onsubmit = async (e) => {
+    e.preventDefault(); const b = $('#pwF .btn'), pin = $('#pwP').value, bad_ = (t) => { $('#pwM').innerHTML = `<span class="warn" style="display:block">${esc(t)}</span>`; };
+    if (!PIN4.test(pin)) { bad_('ใส่รหัสให้ครบ 4 ตัว'); return $('#pwP').focus(); }
+    b.disabled = true;
+    try { await run('changePin', g.id, g.key, pin); g.key = pin; if ((kept() || {}).id === g.id) lsSet(KEEP, JSON.stringify({ id: g.id, pin })); dlg.innerHTML = ''; dlg.close(); toast('เปลี่ยนรหัสแล้ว บอกรหัสใหม่กับเพื่อนในกลุ่มด้วย', 6000); }
+    catch (er) { bad_(errText(er)); b.disabled = false; }
+  };
+}
 $('#nCreate').onclick = async () => {
   const name = $('#nName').value.trim(), mem = lines($('#nMembers').value), cls = $('#nCls').value.trim(), pin = $('#nPin').value.trim(), msg = (t, bad) => { $('#nMsg').innerHTML = bad ? `<span class="warn" style="display:block">${esc(t)}</span>` : esc(t); };
   if (!name) return msg('กรุณาตั้งชื่อกลุ่ม', 1);
   if (!mem.length) return msg('กรุณาใส่ชื่อสมาชิกอย่างน้อย 1 คน', 1);
   if (mem.length > 10) return msg('ใส่สมาชิกได้ไม่เกิน 10 คน', 1);
-  if (!/^\d{4,6}$/.test(pin)) return msg('รหัสกลุ่มต้องเป็นตัวเลข 4–6 หลัก', 1);
+  if (!PIN4.test(pin)) { msg('ใส่รหัสกลุ่มให้ครบ 4 ตัว', 1); return $('#nPin').focus(); }
   $('#nCreate').disabled = true; msg('กำลังตั้งกลุ่มและสร้างโฟลเดอร์แยก 5 บท ใช้เวลาประมาณ 10 วินาที…');
   try {
     const r = await run('createGroup', name, cls, pin, JSON.stringify(makeBlank(mem, cls, $('#nLevel').value)));
-    GROUPS.push({ id: r.me.id, name: r.me.name, cls, title: '', passed: 0, updated: r.me.updated });
-    ['nName', 'nMembers', 'nPin'].forEach(k => { $('#' + k).value = ''; }); msg('');
+    GROUPS.push({ id: r.me.id, name: r.me.name, cls, title: '', passed: 0, lock: 'ok', updated: r.me.updated });
+    ['nName', 'nMembers', 'nPin'].forEach(k => { $('#' + k).value = ''; }); pinDraw($('#nPin')); msg('');
     enter(r, pin); toast('ตั้งกลุ่มแล้ว จำรหัสกลุ่มไว้และบอกเพื่อนในกลุ่มด้วย', 6000);
   } catch (e) { msg(errText(e), 1); }
   $('#nCreate').disabled = false;

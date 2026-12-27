@@ -2,9 +2,9 @@
 let TK = null, TD = null, TF = { q: '', st: '', arch: false }, AV = { tab: 'home' }, ABOX = null;
 const RCH = ['ch1', 'ch2', 'ch3', 'ch4', 'ch5', 'all'];
 const ARCH = 'เก็บแล้ว', dlg = $('#dlg'), TEACH = $('#teach');
-function openDlg(html) { dlg.innerHTML = html; if (!dlg.open) dlg.showModal(); }
-dlg.addEventListener('click', e => { if (!$('#rekey') && (e.target === dlg || e.target.closest('[data-close]'))) dlg.close(); });
-dlg.addEventListener('cancel', e => { if ($('#rekey')) e.preventDefault(); });
+function openDlg(html) { delete dlg.dataset.aid; dlg.classList.remove('fold'); dlg.innerHTML = html; if (!dlg.open) dlg.showModal(); }
+dlg.addEventListener('click', e => { if (!$('[data-lock]', dlg) && (e.target === dlg || e.target.closest('[data-close]'))) dlg.close(); });
+dlg.addEventListener('cancel', e => { if ($('[data-lock]', dlg)) e.preventDefault(); });
 const bad = (sel, e) => { const m = $(sel); if (m) m.innerHTML = `<span class="warn">${esc(errText(e))}</span>`; };
 const grp = (id) => TD.groups.find(g => g.id === id);
 const live = () => TD.groups.filter(g => g.status !== ARCH);
@@ -14,7 +14,7 @@ const chShort = (c) => c === 'all' ? 'เล่ม' : 'บท ' + c.slice(2);
 
 $('#bTeacher').onclick = () => {
   if (OWNER || TK) return openAdmin();
-  openDlg(`<h2>เข้าหน้าแอดมิน</h2><form id="tf"><label class="f"><span>รหัสแอดมิน</span><small>PIN ตัวเลข 4 ตัว ครบแล้วเข้าให้เอง</small><input id="tc" class="pin6" type="password" inputmode="numeric" maxlength="4" autocomplete="off"></label><p id="tm" role="alert"></p><div class="dact"><button class="btn">เข้าใช้งาน</button><button type="button" class="btn ghost" data-close>ยกเลิก</button></div></form>`);
+  openDlg(`<h2>เข้าหน้าแอดมิน</h2><form id="tf"><label class="f"><span>รหัสแอดมิน</span><input id="tc" class="pin6" type="password" inputmode="numeric" maxlength="4" autocomplete="off"></label><p id="tm" role="alert"></p><div class="dact"><button class="btn">เข้าใช้งาน</button><button type="button" class="btn ghost" data-close>ยกเลิก</button></div></form>`);
   $('#tc').oninput = () => { if (/^\d{4}$/.test($('#tc').value)) $('#tf').requestSubmit(); };
   $('#tf').onsubmit = async (e) => { e.preventDefault(); const b = $('#tf .btn'); if (b.disabled) return; if (!/^\d{4}$/.test($('#tc').value)) return bad('#tm', 'ใส่ตัวเลขให้ครบ 4 ตัว'); b.disabled = true; try { TK = await run('teacherLogin', $('#tc').value); dlg.close(); openAdmin(); } catch (er) { bad('#tm', er); b.disabled = false; $('#tc').value = ''; $('#tc').focus(); } };
 };
@@ -64,65 +64,58 @@ function sumText() {
 }
 
 // ---------- รูปสรุป PNG ----------
-/** วาดสรุปทุกกลุ่มลงแคนวาส คืนค่า canvas ; ไม่มีรหัสกลุ่มหรือ PIN อยู่ในรูป */
+/** วาดสรุปทุกกลุ่มลงแคนวาส คืนค่า canvas ; ไม่มีรหัสกลุ่มหรือ PIN อยู่ในรูป
+ *  พื้นสว่าง ตัวหนังสือเข้ม ; Safari จัดกลาง/ชิดขวาภาษาไทยในแคนวาสผิดตำแหน่ง จึงวัดความกว้างจากหน้าเว็บแล้ววาดชิดซ้ายเองทุกบรรทัด */
 async function sumCanvas() {
-  const S = sumOf(), W = 1080, M = 56, IN = W - M * 2, K = (w, s) => `${w} ${s}px Kanit, sans-serif`, T = (w, s) => `${w} ${s}px Sarabun, sans-serif`;
-  await Promise.all([K(600, 40), K(500, 24), T(400, 26), T(600, 26)].map(f => document.fonts.load(f, 'สรุปกลุ่ม 0123 abc').catch(() => 0)));
+  const S = sumOf(), W = 1080, M = 48, IN = W - M * 2, P = 32, K = (w, s) => `${w} ${s}px Kanit, sans-serif`, T = (w, s) => `${w} ${s}px Sarabun, sans-serif`;
+  const C = { ink: '#241512', mute: '#5c4a44', red: '#7b1e22', line: '#d9c9be', soft: '#f3e9e1', gold: '#e5a82b', ok: '#1f7a45' };
+  await Promise.all([K(700, 60), K(600, 34), K(500, 24), T(600, 28)].map(f => document.fonts.load(f, 'สรุปกลุ่ม 0123 abc').catch(() => 0)));
   const logo = await new Promise(r => { const i = new Image(); i.onload = () => r(i); i.onerror = () => r(null); i.src = BUILTIN.logo.src; });
-  const cv = document.createElement('canvas'); let x = cv.getContext('2d');
+  const ruler = document.createElement('span'); ruler.style.cssText = 'position:absolute;left:0;top:-999px;white-space:pre;visibility:hidden;letter-spacing:0;text-size-adjust:none;-webkit-text-size-adjust:none'; document.body.appendChild(ruler);
+  const cv = document.createElement('canvas'); let x = cv.getContext('2d'); const memo = {};
+  const wide = (t, font) => memo[font + t] ?? (ruler.style.font = font, ruler.textContent = t, memo[font + t] = ruler.getBoundingClientRect().width || (x.font = font, x.measureText(t).width));
   const seg = window.Intl && Intl.Segmenter ? new Intl.Segmenter('th', { granularity: 'word' }) : null;
-  const wrap = (t, font, w) => { x.font = font; const out = []; let l = ''; for (const p of seg ? [...seg.segment(t)].map(s => s.segment) : t.split(/(?<= )/)) { if (l && x.measureText(l + p).width > w) { out.push(l.trim()); l = p.trimStart(); } else l += p; while (x.measureText(l).width > w && l.length > 1) { let n = l.length - 1; while (n > 1 && x.measureText(l.slice(0, n)).width > w) n--; out.push(l.slice(0, n)); l = l.slice(n); } } if (l.trim()) out.push(l.trim()); return out; };
-  const TX = M + 250, TW = W - M - 36 - TX, HEAD = 640;
-  // จัดตำแหน่งก่อน เพื่อรู้ความสูงของรูป
-  let y = HEAD; const cards = S.a.map(g => {
-    const name = wrap(g.name, K(600, 38), TW), mem = (memOf(g).length ? memOf(g) : ['ยังไม่ใส่ชื่อสมาชิก']).flatMap(m => wrap(m, T(600, 27), TW - 26).map((t, i) => ({ t, dot: !i })));
-    const top = 34 + name.length * 48 + 36 + 14 + mem.length * 38 + 14, h = Math.max(top, 268) + 126, c = { g, name, mem, y, h }; y += h + 26; return c;
-  });
-  if (!cards.length) y += 120;
-  const H = y + 96, z = Math.min(1.5, Math.sqrt(16e6 / (W * H)), 15000 / H); cv.width = Math.round(W * z); cv.height = Math.round(H * z); x = cv.getContext('2d'); x.scale(z, z); x.textBaseline = 'alphabetic';
-  const box = (a, b, w, h, r) => { x.beginPath(); x.moveTo(a + r, b); x.arcTo(a + w, b, a + w, b + h, r); x.arcTo(a + w, b + h, a, b + h, r); x.arcTo(a, b + h, a, b, r); x.arcTo(a, b, a + w, b, r); x.closePath(); };
-  const glow = (a, b, r, c, o) => { const g = x.createRadialGradient(a, b, 0, a, b, r); g.addColorStop(0, `rgba(${c},${o})`); g.addColorStop(.5, `rgba(${c},${o * .35})`); g.addColorStop(1, `rgba(${c},0)`); x.fillStyle = g; x.fillRect(a - r, b - r, r * 2, r * 2); };
-  const text = (t, a, b, font, color, al = 'left') => { x.font = font; x.fillStyle = color; x.textAlign = al; x.fillText(t, a, b); };
-  // พื้นหลังและแสงออร่า
-  let g0 = x.createLinearGradient(0, 0, W * .5, H); g0.addColorStop(0, '#3b0a12'); g0.addColorStop(.45, '#260713'); g0.addColorStop(1, '#14040d'); x.fillStyle = g0; x.fillRect(0, 0, W, H);
-  x.globalCompositeOperation = 'lighter'; glow(W / 2, 150, 620, '229,168,43', .42); glow(60, 420, 520, '200,30,70', .4); glow(W - 40, 330, 520, '225,90,30', .34);
-  for (let i = 0, k = HEAD + 380; k < H + 200; k += 720, i++) glow(i % 2 ? 0 : W, k, 560, i % 2 ? '190,40,110' : '229,140,40', .2);
-  x.save(); x.translate(W / 2, 150); for (let i = 0; i < 28; i++) { x.rotate(Math.PI / 14); const r = x.createLinearGradient(0, -90, 0, -430); r.addColorStop(0, 'rgba(255,214,120,.16)'); r.addColorStop(1, 'rgba(255,214,120,0)'); x.fillStyle = r; x.beginPath(); x.moveTo(-5, -90); x.lineTo(i % 2 ? -26 : -14, -430); x.lineTo(i % 2 ? 26 : 14, -430); x.lineTo(5, -90); x.fill(); } x.restore();
-  let sd = 7; const rnd = () => (sd = sd * 16807 % 2147483647) / 2147483647; for (let i = 0; i < 46 + H / 40; i++) { x.fillStyle = `rgba(255,226,160,${.15 + rnd() * .5})`; x.beginPath(); x.arc(rnd() * W, rnd() * H, .8 + rnd() * 2, 0, 7); x.fill(); }
-  x.globalCompositeOperation = 'source-over';
-  // หัวเรื่อง
-  x.save(); x.shadowColor = 'rgba(255,196,80,.95)'; x.shadowBlur = 60 * z; x.fillStyle = '#fff'; x.beginPath(); x.arc(W / 2, 150, 82, 0, 7); x.fill(); x.restore(); x.lineWidth = 5; x.strokeStyle = '#f3c04d'; x.beginPath(); x.arc(W / 2, 150, 86, 0, 7); x.stroke();
-  if (logo) { x.save(); x.beginPath(); x.arc(W / 2, 150, 80, 0, 7); x.clip(); x.drawImage(logo, W / 2 - 80, 70, 160, 160); x.restore(); }
-  x.save(); x.shadowColor = 'rgba(255,190,70,.75)'; x.shadowBlur = 34 * z; text('ภารกิจวิจัย 5 บท', W / 2, 322, K(700, 68), '#fff', 'center'); x.restore();
-  const at = new Date().toLocaleString('th-TH', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-  text(`สรุปความคืบหน้าทุกกลุ่ม · ${at} น.`, W / 2, 372, T(600, 28), '#ffdf9a', 'center');
-  // ตัวเลขใหญ่ 3 ช่อง
-  [[S.a.length, 'กลุ่มในระบบ'], [S.people, 'นักเรียน'], [S.avg + '%', 'คืบหน้าเฉลี่ย']].forEach(([n, l], i) => {
-    const w = (IN - 48) / 3, a = M + i * (w + 24), b = 412; box(a, b, w, 178, 28); const f = x.createLinearGradient(0, b, 0, b + 178); f.addColorStop(0, 'rgba(255,255,255,.17)'); f.addColorStop(1, 'rgba(255,255,255,.05)'); x.fillStyle = f; x.fill(); x.lineWidth = 2; x.strokeStyle = 'rgba(255,214,120,.55)'; x.stroke();
-    x.save(); x.shadowColor = 'rgba(255,190,70,.8)'; x.shadowBlur = 26 * z; text(String(n), a + w / 2, b + 104, K(700, 84), '#ffd46b', 'center'); x.restore(); text(l, a + w / 2, b + 150, K(500, 28), '#fff', 'center');
-  });
-  // การ์ดแต่ละกลุ่ม
-  cards.forEach(({ g, name, mem, y: b, h }) => {
-    x.save(); x.shadowColor = 'rgba(255,150,60,.35)'; x.shadowBlur = 34 * z; box(M, b, IN, h, 32); x.fillStyle = '#3a0d18'; x.fill(); x.restore();
-    box(M, b, IN, h, 32); const f = x.createLinearGradient(M, b, W - M, b + h); f.addColorStop(0, 'rgba(255,255,255,.13)'); f.addColorStop(1, 'rgba(255,255,255,.03)'); x.fillStyle = f; x.fill(); x.lineWidth = 2; const e = x.createLinearGradient(M, b, W - M, b + h); e.addColorStop(0, '#f3c04d'); e.addColorStop(.5, 'rgba(243,192,77,.25)'); e.addColorStop(1, '#e4573d'); x.strokeStyle = e; x.stroke();
-    // วงแหวน %
-    const p = pctOf(g), cx = M + 126, cy = b + 138, R = 80; x.lineCap = 'round'; x.lineWidth = 19; x.strokeStyle = 'rgba(255,255,255,.14)'; x.beginPath(); x.arc(cx, cy, R, 0, 7); x.stroke();
-    if (p) { const r = x.createLinearGradient(cx - R, cy + R, cx + R, cy - R); r.addColorStop(0, '#e4573d'); r.addColorStop(1, '#ffd46b'); x.save(); x.shadowColor = 'rgba(255,180,60,.9)'; x.shadowBlur = 24 * z; x.strokeStyle = r; x.beginPath(); x.arc(cx, cy, R, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, p / 100)); x.stroke(); x.restore(); }
-    text(p + '%', cx, cy + 17, K(700, 48), '#fff', 'center'); text('ทำไปแล้ว', cx, cy + 122, K(500, 24), '#ffdf9a', 'center');
-    let ty = b + 34; name.forEach(l => { ty += 48; text(l, TX, ty - 10, K(600, 38), '#fff'); });
-    ty += 36; text(`${g.cls ? g.cls + ' · ' : ''}สมาชิก ${memOf(g).length} คน`, TX, ty - 8, K(500, 25), '#ffdf9a'); ty += 14;
-    mem.forEach(l => { ty += 38; if (l.dot) { x.fillStyle = '#e4573d'; x.beginPath(); x.arc(TX + 8, ty - 18, 6, 0, 7); x.fill(); } text(l.t, TX + 26, ty - 9, T(600, 27), '#fff'); });
-    // 5 บท
-    const by = b + h - 104, w = (IN - 60 - 4 * 14) / 5; CH5.forEach((c, i) => {
-      const n = LEVELS[LV(c)].cards.length, d = Math.min(n, g.done[c] || 0), ok = (g.review[c] || {}).st === 'pass', a = M + 30 + i * (w + 14);
-      box(a, by, w, 78, 18); x.fillStyle = ok ? '#1f7a45' : 'rgba(0,0,0,.32)'; x.fill(); if (d >= n && !ok) { x.lineWidth = 2.5; x.strokeStyle = '#ffd46b'; x.stroke(); }
-      text(`บท ${i + 1}`, a + 16, by + 34, K(600, 25), '#fff'); text(ok ? 'ผ่าน' : d >= n ? 'ครบ' : `${d}/${n}`, a + w - 16, by + 34, K(600, 24), ok ? '#fff' : '#ffd46b', 'right');
-      box(a + 16, by + 50, w - 32, 11, 5.5); x.fillStyle = 'rgba(255,255,255,.18)'; x.fill(); if (d) { box(a + 16, by + 50, Math.max(11, (w - 32) * d / n), 11, 5.5); x.fillStyle = ok ? '#fff' : '#ffc247'; x.fill(); }
+  const wrap = (t, font, w) => { const out = []; let l = ''; for (const p of seg ? [...seg.segment(t)].map(s => s.segment) : t.split(/(?<= )/)) { if (l && wide(l + p, font) > w) { out.push(l.trim()); l = p.trimStart(); } else l += p; while (wide(l, font) > w && l.length > 1) { let n = l.length - 1; while (n > 1 && wide(l.slice(0, n), font) > w) n--; out.push(l.slice(0, n)); l = l.slice(n); } } if (l.trim()) out.push(l.trim()); return out; };
+  try {
+    // จัดตำแหน่งก่อน เพื่อรู้ความสูงของรูป
+    const TOP = 442, TX = M + P, CW = IN - P * 2, PW = 190; let y = TOP;
+    const cards = S.a.map((g, i) => {
+      const name = wrap(`${i + 1}. ${g.name}`, K(600, 36), CW - PW - 20), mem = (memOf(g).length ? memOf(g) : ['ยังไม่ใส่ชื่อสมาชิก']).flatMap(m => wrap(m, T(600, 28), CW - PW - 46).map((t, j) => ({ t, dot: !j })));
+      const h = Math.max(24 + name.length * 46 + 40 + mem.length * 40, 176) + 20 + 128 + 58, c = { g, name, mem, y, h }; y += h + 22; return c;
     });
-    text(`ทำครบ ${fullCh(g).length}/5 บท  ·  ครูให้ผ่าน ${g.passed}/5 บท`, W - M - 30, by - 14, K(500, 22), '#ffdf9a', 'right');
-  });
-  if (!cards.length) text('ยังไม่มีกลุ่มในระบบ', W / 2, HEAD + 60, K(600, 38), '#fff', 'center');
-  text(SET['ชื่อวิทยาลัย'] || '', W / 2, H - 44, K(500, 26), 'rgba(255,255,255,.8)', 'center');
+    if (!cards.length) y += 110;
+    const H = y + 104, z = Math.min(2, Math.sqrt(16e6 / (W * H)), 15000 / H); cv.width = Math.round(W * z); cv.height = Math.round(H * z); x = cv.getContext('2d'); x.scale(z, z); x.textBaseline = 'alphabetic'; x.textAlign = 'left';
+    const box = (a, b, w, h, r, fill, line, lw = 2) => { x.beginPath(); x.moveTo(a + r, b); x.arcTo(a + w, b, a + w, b + h, r); x.arcTo(a + w, b + h, a, b + h, r); x.arcTo(a, b + h, a, b, r); x.arcTo(a, b, a + w, b, r); x.closePath(); if (fill) { x.fillStyle = fill; x.fill(); } if (line) { x.lineWidth = lw; x.strokeStyle = line; x.stroke(); } };
+    const text = (t, a, b, font, color, al) => { x.font = font; x.fillStyle = color; x.fillText(t, al === 'center' ? a - wide(t, font) / 2 : al === 'right' ? a - wide(t, font) : a, b); };
+    x.fillStyle = '#f8f3ec'; x.fillRect(0, 0, W, H);
+    // หัวเรื่อง
+    x.fillStyle = C.red; x.fillRect(0, 0, W, 216); x.fillStyle = C.gold; x.fillRect(0, 216, W, 8);
+    x.fillStyle = '#fff'; x.beginPath(); x.arc(M + 70, 108, 70, 0, 7); x.fill();
+    if (logo) { x.save(); x.beginPath(); x.arc(M + 70, 108, 66, 0, 7); x.clip(); x.drawImage(logo, M + 4, 42, 132, 132); x.restore(); }
+    const d = new Date(), at = `${d.toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: 'numeric' })} เวลา ${d.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })} น.`;
+    text('ภารกิจวิจัย 5 บท', M + 168, 98, K(700, 58), '#fff'); text('สรุปความคืบหน้าทุกกลุ่ม', M + 168, 140, K(500, 30), '#fff'); text(at, M + 168, 178, T(600, 26), '#ffe7b5');
+    // ตัวเลขรวม 3 ช่อง
+    [[S.a.length, 'กลุ่มในระบบ'], [S.people, 'นักเรียน'], [S.avg + '%', 'คืบหน้าเฉลี่ย']].forEach(([n, l], i) => { const w = (IN - 40) / 3, a = M + i * (w + 20); box(a, 254, w, 156, 20, '#fff', C.line); text(String(n), a + w / 2, 336, K(700, 72), C.red, 'center'); text(l, a + w / 2, 384, K(500, 28), C.ink, 'center'); });
+    // การ์ดแต่ละกลุ่ม
+    cards.forEach(({ g, name, mem, y: b, h }) => {
+      const p = pctOf(g), R = TX + CW; box(M, b, IN, h, 22, '#fff', C.line);
+      let ty = b + 24; name.forEach(l => { ty += 46; text(l, TX, ty - 10, K(600, 36), C.red); });
+      ty += 40; text(`${g.cls ? g.cls + ' · ' : ''}สมาชิก ${memOf(g).length} คน`, TX, ty - 10, K(500, 26), C.mute);
+      mem.forEach(l => { ty += 40; if (l.dot) { x.fillStyle = C.red; x.beginPath(); x.arc(TX + 8, ty - 20, 6, 0, 7); x.fill(); } text(l.t, TX + 28, ty - 10, T(600, 28), C.ink); });
+      // ทำไปแล้วกี่ %
+      box(R - PW, b + 28, PW, 142, 16, C.soft); text(p + '%', R - PW / 2, b + 104, K(700, 60), C.ink, 'center'); text('ทำไปแล้ว', R - PW / 2, b + 146, K(500, 26), C.mute, 'center');
+      // 5 บท
+      const by = b + h - 58 - 116, w = (CW - 4 * 12) / 5; CH5.forEach((c, i) => {
+        const n = LEVELS[LV(c)].cards.length, k = Math.min(n, g.done[c] || 0), ok = (g.review[c] || {}).st === 'pass', full = k >= n, a = TX + i * (w + 12);
+        box(a, by, w, 104, 14, ok ? C.ok : full ? '#fff1cf' : C.soft, ok ? C.ok : full ? C.gold : C.line);
+        text(`บท ${i + 1}`, a + 14, by + 36, K(600, 26), ok ? '#fff' : C.ink); text(ok ? 'ครูให้ผ่าน' : full ? 'ทำครบแล้ว' : k ? `${k} จาก ${n} ขั้น` : 'ยังไม่เริ่ม', a + 14, by + 69, K(500, 23), ok ? '#fff' : k ? C.ink : C.mute);
+        box(a + 14, by + 81, w - 28, 10, 5, ok ? '#fff' : '#cdbdb2'); if (k && !ok) box(a + 14, by + 81, Math.max(10, (w - 28) * k / n), 10, 5, full ? C.ok : C.red);
+      });
+      text(`ทำครบแล้ว ${fullCh(g).length} จาก 5 บท`, TX, b + h - 24, K(600, 26), C.ink); text(`ครูให้ผ่าน ${g.passed} จาก 5 บท`, R, b + h - 24, K(600, 26), C.ok, 'right');
+    });
+    if (!cards.length) text('ยังไม่มีกลุ่มในระบบ', W / 2, TOP + 60, K(600, 36), C.ink, 'center');
+    text(SET['ชื่อวิทยาลัย'] || '', W / 2, H - 46, K(500, 28), C.mute, 'center');
+  } finally { ruler.remove(); }
   return cv;
 }
 async function sumPng(btn) {
@@ -201,20 +194,20 @@ function chapterRows(g) {
       <div class="cbtn">${r ? `<button class="btn sm ${r.st === 'sent' ? '' : 'ghost'}" data-rv="${g.id}|${c}">${r.st === 'sent' ? 'ตรวจ' : 'แก้ผลตรวจ'}</button>` : ''}<button class="btn sm ghost" data-gpdf="${pdf}">ดู PDF</button>${L ? `<button class="btn sm ghost" data-edit="${c}">แก้ไข</button>` : ''}<button class="btn sm ghost" data-advise="${c}">แนะนำ</button></div></div>`; }).join('');
 }
 function groupHead(g) { return `${esc(g.cls)} · ${esc(g.title || 'ยังไม่ตั้งชื่อโครงการ')} · กรอกแล้ว ${Math.round(stepsOf(g) / STEPS * 100)}% · คะแนนรวม ${g.score} · แก้ไขล่าสุด ${esc(g.updated)}`; }
-const pinNow = (g) => g.pin ? `<p class="pinnow">รหัสที่ใช้อยู่ <b class="bigpin">${esc(g.pin)}</b></p><p class="mut">นักเรียนลืมรหัส บอกรหัสนี้ได้เลย</p>` : `<p class="note"><b>${NOPIN}</b> กลุ่มนี้ตั้งก่อนมีระบบดูรหัส รหัสจะขึ้นเองเมื่อนักเรียนเข้ากลุ่มครั้งถัดไป ถ้านักเรียนลืมรหัส ให้ตั้งใหม่ด้านล่าง</p>`;
+const pinNow = (g) => g.pin ? `<p class="pinnow">รหัสที่ใช้อยู่ <b class="bigpin">${esc(g.pin)}</b></p><p class="mut">นักเรียนลืมรหัส บอกรหัสนี้ได้เลย</p>` : `<p class="note"><b>${NOPIN}</b> ครั้งถัดไปที่นักเรียนกดเข้ากลุ่มนี้ ระบบจะให้ตั้งรหัส 4 ตัวก่อน หรือครูตั้งให้ด้านล่างได้เลย</p>`;
 function groupView() {
   const g = grp(AV.id), arch = g.status === ARCH;
   $('#abody').innerHTML = `<div class="lhead"><button class="btn ghost sm" data-tab="home">‹ ภาพรวม</button><h2>${esc(g.name)}</h2>${arch ? '<span class="tag">เก็บแล้ว</span>' : ''}</div><p class="mut" id="ghead">${groupHead(g)}</p>
   <div class="agrid"><div>
     <section class="panel"><h3>ผลและข้อมูลแต่ละบท</h3><div id="gch">${chapterRows(g)}</div></section>
     <section class="panel"><h3>ข้อมูลกลุ่ม</h3><div id="ginfo"><p class="mut">กำลังโหลด…</p></div></section>
-    <section class="panel"><h3>รหัสเข้ากลุ่ม</h3><div id="pnow">${pinNow(g)}</div><p class="mut" style="margin-top:12px">ตั้งรหัสใหม่ให้กลุ่มนี้ รหัสเดิมจะใช้ไม่ได้ทันที</p><form id="pf" class="inl"><input id="pin" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="ตัวเลข 4–6 หลัก" aria-label="รหัสกลุ่มใหม่"><button class="btn">ตั้งรหัสนี้</button><button type="button" class="btn ghost" id="prnd">สุ่มให้</button></form><div id="pm" role="status"></div></section>
+    <section class="panel"><h3>รหัสเข้ากลุ่ม</h3><div id="pnow">${pinNow(g)}</div><p class="mut" style="margin-top:12px">ตั้งรหัสใหม่ให้กลุ่มนี้ รหัสเดิมจะใช้ไม่ได้ทันที</p><form id="pf" class="inl">${pinBox('pin', 'รหัสกลุ่มใหม่')}<button class="btn">ตั้งรหัสนี้</button><button type="button" class="btn ghost" id="prnd">สุ่มให้</button></form><div id="pm" role="status"></div></section>
     <section class="panel"><h3>จัดการกลุ่ม</h3><div class="dact" style="margin-top:6px"><a class="btn ghost" href="${esc(g.url)}">โฟลเดอร์ใน Drive</a><button class="btn ghost" id="garch">${arch ? 'นำกลับมาใช้งาน' : 'เก็บกลุ่ม (ซ่อนจากหน้าแรก ไม่ลบงาน)'}</button></div></section>
   </div><section class="panel chatp"><h3>แชทกับกลุ่มนี้</h3><div id="gchat"></div></section></div>`;
   ABOX = adminBox($('#gchat'), g.id); ABOX.load();
   loadInfo(g);
-  const setPin = async (want, b) => { b.disabled = true; try { const p = await run('resetPin', TK, g.id, want); g.pin = p; $('#pin').value = ''; $('#pnow').innerHTML = pinNow(g); $('#pm').innerHTML = '<p class="note">เปลี่ยนรหัสแล้ว บอกรหัสด้านบนกับนักเรียนได้เลย</p>'; } catch (e) { bad('#pm', e); } b.disabled = false; };
-  $('#pf').onsubmit = (e) => { e.preventDefault(); const v = $('#pin').value.trim(); if (!/^\d{4,6}$/.test(v)) return bad('#pm', 'รหัสกลุ่มต้องเป็นตัวเลข 4–6 หลัก'); setPin(v, $('#pf .btn')); };
+  const setPin = async (want, b) => { b.disabled = true; try { const p = await run('resetPin', TK, g.id, want); g.pin = p; $('#pin').value = ''; pinDraw($('#pin')); $('#pnow').innerHTML = pinNow(g); $('#pm').innerHTML = '<p class="note">เปลี่ยนรหัสแล้ว บอกรหัสด้านบนกับนักเรียนได้เลย</p>'; } catch (e) { bad('#pm', e); } b.disabled = false; };
+  $('#pf').onsubmit = (e) => { e.preventDefault(); const v = $('#pin').value.trim(); if (!PIN4.test(v)) return bad('#pm', 'รหัสกลุ่มต้องเป็นตัวเลข 4 ตัว'); setPin(v, $('#pf .btn')); };
   $('#prnd').onclick = (e) => setPin('', e.target);
   $('#garch').onclick = async (e) => { e.target.disabled = true; try { await run('archiveGroup', TK, g.id, !arch); toast(arch ? 'นำกลุ่มกลับมาแล้ว' : 'เก็บกลุ่มแล้ว'); openAdmin({ tab: 'home' }); } catch (er) { toast(errText(er)); e.target.disabled = false; } };
 }
